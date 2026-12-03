@@ -1,0 +1,62 @@
+# Vibe Browser - .gitignore
+
+# Build outputs
+/dist/
+*.zip
+*.crx
+
+# Node.js
+node_modules/
+package-lock.json
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Environment
+.env
+.env.local
+.env.development
+.env.test
+.env.production
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test coverage
+/coverage/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.temp
+
+# Chrome extension state
+chrome-extension://*/
+
+# Encryption keys (should never be committed)
+*.key
+*.pem
+*.jwk
+
+# Local storage dumps
+localStorage.json
+sessionStorage.json
+
+# Build artifacts
+build/
+build/*
+
+# Cache
+.cache/
+.cache/*

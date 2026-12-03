@@ -1,0 +1,43 @@
+{
+  "name": "vibe-browser",
+  "version": "1.0.0",
+  "description": "Vibe Browser - Extension Chrome/Edge avec assistant Mistral",
+  "main": "src/background/service-worker.js",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "test:manifest": "node --test test/manifest.test.js",
+    "test:messages": "node --test test/messages.test.js",
+    "test:sensitive": "node --test test/sensitive-sites.test.js",
+    "test:encryption": "node --test test/encryption.test.js",
+    "test:actions": "node --test test/actions.test.js",
+    "test:all": "npm run test:manifest && npm run test:messages && npm run test:sensitive && npm run test:encryption && npm run test:actions",
+    "validate": "node validate.js",
+    "build": "node build.js",
+    "clean": "rm -rf dist/ *.zip"
+  },
+  "keywords": [
+    "chrome-extension",
+    "edge-extension",
+    "mistral-ai",
+    "vibe",
+    "browser",
+    "assistant"
+  ],
+  "author": "Yoann Cramatte",
+  "license": "MIT",
+  "devDependencies": {
+    "node": ">=18.0.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Yoann-CRAMATTE/Mistral_dans_navigateur.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Yoann-CRAMATTE/Mistral_dans_navigateur/issues"
+  },
+  "homepage": "https://github.com/Yoann-CRAMATTE/Mistral_dans_navigateur"
+}

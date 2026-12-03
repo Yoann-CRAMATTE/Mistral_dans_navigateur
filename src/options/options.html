@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vibe Browser - Options</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="options-container">
+    <!-- En-tête -->
+    <header class="options-header">
+      <div class="header-content">
+        <h1>Vibe Browser</h1>
+        <p>Configuration de l'extension</p>
+      </div>
+      <button class="btn-save" id="saveBtn">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
+          <polyline points="17,21 17,13 7,13 7,21"/>
+          <polyline points="7,3 7,8 15,8"/>
+        </svg>
+        <span>Sauvegarder</span>
+      </button>
+    </header>
+
+    <!-- Menu latéral -->
+    <nav class="sidebar-nav">
+      <button class="nav-item active" data-section="settings">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+        <span>Paramètres</span>
+      </button>
+      <button class="nav-item" data-section="profile">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+          <circle cx="12" cy="7" r="4"/>
+        </svg>
+        <span>Profil</span>
+      </button>
+      <button class="nav-item" data-section="templates">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14,2 14,8 20,8"/>
+          <line x1="16" y1="13" x2="8" y2="13"/>
+          <line x1="16" y1="17" x2="8" y2="17"/>
+        </svg>
+        <span>Modèles</span>
+      </button>
+      <button class="nav-item" data-section="blocked">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="12" y1="8" x2="12" y2="12"/>
+          <line x1="12" y1="16" x2="12.01" y2="16"/>
+        </svg>
+        <span>Sites bloqués</span>
+      </button>
+      <button class="nav-item" data-section="security">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        </svg>
+        <span>Sécurité</span>
+      </button>
+    </nav>
+
+    <!-- Contenu principal -->
+    <main class="main-content">
+      <!-- Section Paramètres -->
+      <section class="options-section active" id="settingsSection">
+        <h2>Paramètres API</h2>
+        
+        <div class="form-group">
+          <label for="apiKey">Clé API Mistral <span class="required">*</span></label>
+          <div class="input-wrapper">
+            <input type="password" id="apiKey" placeholder="Votre clé API La Plateforme" autocomplete="off">
+            <button class="btn-reveal" id="toggleApiKey">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                <circle cx="12" cy="12" r="3"/>
+              </svg>
+            </button>
+          </div>
+          <p class="help-text">
+            Obtenez votre clé API sur <a href="https://console.mistral.ai" target="_blank" rel="noopener">console.mistral.ai</a>
+          </p>
+        </div>
+
+        <div class="form-group">
+          <label for="model">Modèle <span class="required">*</span></label>
+          <select id="model">
+            <option value="mistral-tiny">Mistral Tiny (rapide, économique)</option>
+            <option value="mistral-small">Mistral Small (équilibré)</option>
+            <option value="mistral-medium">Mistral Medium (puissant)</option>
+            <option value="mistral-large">Mistral Large (très puissant)</option>
+          </select>
+          <p class="help-text">
+            Sélectionnez le modèle à utiliser. Voir <a href="https://docs.mistral.ai" target="_blank" rel="noopener">la documentation</a> pour les détails.
+          </p>
+        </div>
+
+        <div class="form-group">
+          <label for="maxTokens">Max Tokens</label>
+          <div class="input-wrapper">
+            <input type="number" id="maxTokens" min="1" max="32768" value="4096">
+          </div>
+          <p class="help-text">
+            Nombre maximum de tokens pour les réponses (1 token ≈ 0.75 mots).
+          </p>
+        </div>
+
+        <div class="form-group">
+          <label>
+            <input type="checkbox" id="streamingEnabled">
+            <span>Streaming activé</span>
+          </label>
+          <p class="help-text">
+            Recevez les réponses mot par mot au lieu d'attendre la réponse complète.
+          </p>
+        </div>
+
+        <div class="form-actions">
+          <button class="btn-secondary" id="testConnectionBtn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+              <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+              <line x1="12" y1="22.08" x2="12" y2="12"/>
+            </svg>
+            Tester la connexion
+          </button>
+        </div>
+
+        <div class="connection-status" id="connectionStatus"></div>
+      </section>
+
+      <!-- Section Profil -->
+      <section class="options-section" id="profileSection">
+        <h2>Profil personnel</h2>
+        <p class="section-description">
+          Ces informations seront stockées localement et chiffrées. Elles seront utilisées pour pré-remplir les formulaires.
+        </p>
+
+        <div class="form-group">
+          <label for="profileNom">Nom</label>
+          <input type="text" id="profileNom" placeholder="Votre nom de famille" autocomplete="off">
+        </div>
+
+        <div class="form-group">
+          <label for="profilePrenom">Prénom</label>
+          <input type="text" id="profilePrenom" placeholder="Votre prénom" autocomplete="off">
+        </div>
+
+        <div class="form-group">
+          <label for="profileEmail">Email</label>
+          <input type="email" id="profileEmail" placeholder="votre@email.com" autocomplete="off">
+        </div>
+
+        <div class="form-group">
+          <label for="profileTelephone">Téléphone</label>
+          <input type="tel" id="profileTelephone" placeholder="+33 1 23 45 67 89" autocomplete="off">
+        </div>
+
+        <div class="form-group">
+          <label for="profileAdresse">Adresse</label>
+          <textarea id="profileAdresse" rows="3" placeholder="Votre adresse postale" autocomplete="off"></textarea>
+        </div>
+
+        <div class="form-actions">
+          <button class="btn-secondary" id="clearProfileBtn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+            </svg>
+            Effacer le profil
+          </button>
+          <button class="btn-primary" id="saveProfileBtn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
+              <polyline points="17,21 17,13 7,13 7,21"/>
+              <polyline points="7,3 7,8 15,8"/>
+            </svg>
+            Sauvegarder le profil
+          </button>
+        </div>
+      </section>
+
+      <!-- Section Modèles -->
+      <section class="options-section" id="templatesSection">
+        <h2>Modèles & Publipostage</h2>
+        <p class="section-description">
+          Importez des modèles de documents avec des variables à remplir automatiquement.
+        </p>
+
+        <div class="templates-list" id="templatesList">
+          <p class="empty-state">Aucun modèle importé</p>
+        </div>
+
+        <div class="form-group">
+          <label>Importer un modèle</label>
+          <div class="import-wrapper">
+            <input type="file" id="templateFileInput" accept=".txt,.md,.html" style="display: none;">
+            <button class="btn-secondary" id="importTemplateBtn">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17,8 12,3 7,8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
+              </svg>
+              Sélectionner un fichier
+            </button>
+            <span class="file-name" id="fileName">Aucun fichier sélectionné</span>
+          </div>
+          <p class="help-text">
+            Les variables doivent être au format <code>{{nom_variable}}</code> et seront remplacées par les valeurs de votre profil.
+          </p>
+        </div>
+
+        <div class="form-actions">
+          <button class="btn-primary" id="addTemplateBtn" disabled>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="12" y1="5" x2="12" y2="19"/>
+              <line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+            Ajouter le modèle
+          </button>
+        </div>
+      </section>
+
+      <!-- Section Sites bloqués -->
+      <section class="options-section" id="blockedSection">
+        <h2>Sites bloqués additionnels</h2>
+        <p class="section-description">
+          Ajoutez des sites où l'extension sera automatiquement désactivée. Ces sites s'ajoutent à la liste par défaut.
+        </p>
+
+        <div class="blocked-list" id="blockedList">
+          <p class="empty-state">Aucun site bloqué additionnel</p>
+        </div>
+
+        <div class="form-group">
+          <label for="newBlockedSite">Nouveau site à bloquer</label>
+          <div class="input-wrapper">
+            <input type="text" id="newBlockedSite" placeholder="exemple.com">
+            <button class="btn-add" id="addBlockedSiteBtn">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="12" y1="5" x2="12" y2="19"/>
+                <line x1="5" y1="12" x2="19" y2="12"/>
+              </svg>
+            </button>
+          </div>
+          <p class="help-text">
+            Entrez le domaine ou une partie de l'URL (ex: banking, admin, etc.)
+          </p>
+        </div>
+      </section>
+
+      <!-- Section Sécurité -->
+      <section class="options-section" id="securitySection">
+        <h2>Sécurité et confidentialité</h2>
+
+        <div class="form-group">
+          <label>
+            <input type="checkbox" id="autoConsent">
+            <span>Ne plus demander de confirmation pour le remplissage des formulaires sur les sites de confiance</span>
+          </label>
+          <p class="help-text">
+            Quand activé, l'extension mémorisera vos préférences par site.
+          </p>
+        </div>
+
+        <div class="form-group">
+          <label>
+            <input type="checkbox" id="allowSensitiveActions">
+            <span>Autoriser les actions sur les sites sensibles (non recommandé)</span>
+          </label>
+          <p class="help-text warning">
+            ⚠️ Cela peut exposer des données sensibles. Utilisez avec prudence.
+          </p>
+        </div>
+
+        <div class="form-actions">
+          <button class="btn-danger" id="clearAllDataBtn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+            </svg>
+            Effacer toutes les données
+          </button>
+        </div>
+
+        <div class="security-info">
+          <h3>Modèle de sécurité</h3>
+          <ul>
+            <li><strong>Clé API</strong> : Stockée localement, jamais envoyée ailleurs que vers api.mistral.ai</li>
+            <li><strong>Profil</strong> : Chiffré localement avec AES-GCM</li>
+            <li><strong>Modèles</strong> : Stockés dans IndexedDB, jamais envoyés à l'API</li>
+            <li><strong>Sites sensibles</strong> : Liste étendue, fail-closed par défaut</li>
+            <li><strong>Actions</strong> : Toujours validées et confirmées avant exécution</li>
+          </ul>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="options.js"></script>
+</body>
+</html>
