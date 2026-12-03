@@ -52,6 +52,23 @@ async function init() {
   
   // Mettre à jour les boutons
   updateButtons();
+  
+  // Si la side panel est disponible, l'ouvrir automatiquement
+  // et fermer le popup
+  if (chrome.sidePanel && chrome.sidePanel.open) {
+    setTimeout(async () => {
+      try {
+        await chrome.sidePanel.setOptions({ enabled: true });
+        await chrome.sidePanel.open({ windowId: chrome.windows.WINDOW_ID_CURRENT });
+        // Essayer de fermer le popup après un petit délai
+        setTimeout(() => {
+          window.close();
+        }, 500);
+      } catch (error) {
+        console.log('Side panel not available, keeping popup open');
+      }
+    }, 100);
+  }
 }
 
 // ============================================
@@ -218,9 +235,11 @@ function setupEventListeners() {
     }
   });
   
-  // Ouvrir les options
+  // Ouvrir les options dans un nouvel onglet
   elements.openOptionsBtn.addEventListener('click', () => {
-    chrome.runtime.openOptionsPage();
+    chrome.tabs.create({
+      url: chrome.runtime.getURL('src/options/options.html')
+    });
   });
 }
 
