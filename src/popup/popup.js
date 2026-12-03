@@ -8,23 +8,36 @@
 // ============================================
 
 const elements = {
+  connectionBadge: document.getElementById('connectionBadge'),
   connectionDot: document.getElementById('connectionDot'),
   connectionText: document.getElementById('connectionText'),
   tabTitle: document.getElementById('tabTitle'),
-  tabUrl: document.getElementById('tabUrl'),
   activeTabSection: document.getElementById('activeTabSection'),
-  connectionSection: document.getElementById('connectionSection'),
-  sensitiveSection: document.getElementById('sensitiveSection'),
+  alertSection: document.getElementById('alertSection'),
+  sensitiveAlert: document.getElementById('sensitiveAlert'),
   openSidebarBtn: document.getElementById('openSidebarBtn'),
   usePageBtn: document.getElementById('usePageBtn'),
   openOptionsBtn: document.getElementById('openOptionsBtn')
 };
 
 // ============================================
+// État
+// ============================================
+
+let currentTabId = null;
+let isSensitive = false;
+
+// ============================================
 // Initialisation
 // ============================================
 
 async function init() {
+  // Récupérer l'onglet actif
+  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tabs[0]) {
+    currentTabId = tabs[0].id;
+  }
+  
   // Vérifier la connexion
   await updateConnectionStatus();
   
@@ -36,6 +49,9 @@ async function init() {
   
   // Configurer les écouteurs
   setupEventListeners();
+  
+  // Mettre à jour les boutons
+  updateButtons();
 }
 
 // ============================================
@@ -46,16 +62,14 @@ async function updateConnectionStatus() {
   const response = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
   
   if (response.error || !response.settings) {
-    elements.connectionDot.classList.add('disconnected');
-    elements.connectionText.textContent = 'Non connecté';
+    setConnectionStatus(false, 'Non connecté');
     return false;
   }
   
   const settings = response.settings;
   
   if (!settings.apiKey) {
-    elements.connectionDot.classList.add('disconnected');
-    elements.connectionText.textContent = 'Non connecté';
+    setConnectionStatus(false, 'Non connecté');
     return false;
   }
   
@@ -66,15 +80,23 @@ async function updateConnectionStatus() {
   });
   
   if (validateResponse.valid) {
-    elements.connectionDot.classList.remove('disconnected');
-    elements.connectionDot.classList.add('connected');
-    elements.connectionText.textContent = `Connecté (${settings.model})`;
+    setConnectionStatus(true, `Connecté (${settings.model})`);
     return true;
   } else {
-    elements.connectionDot.classList.add('disconnected');
-    elements.connectionText.textContent = 'Clé invalide';
+    setConnectionStatus(false, 'Clé invalide');
     return false;
   }
+}
+
+function setConnectionStatus(connected, text) {
+  if (connected) {
+    elements.connectionDot.classList.remove('disconnected');
+    elements.connectionDot.classList.add('connected');
+  } else {
+    elements.connectionDot.classList.remove('connected');
+    elements.connectionDot.classList.add('disconnected');
+  }
+  elements.connectionText.textContent = text;
 }
 
 // ============================================
@@ -82,15 +104,14 @@ async function updateConnectionStatus() {
 // ============================================
 
 async function updateActiveTabInfo() {
-  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-  
-  if (tabs[0]) {
-    const tab = tabs[0];
-    elements.tabTitle.textContent = tab.title || 'Sans titre';
-    elements.tabUrl.textContent = new URL(tab.url).hostname || tab.url;
-  } else {
+  if (!currentTabId) {
     elements.tabTitle.textContent = 'Aucun onglet actif';
-    elements.tabUrl.textContent = '';
+    return;
+  }
+  
+  const tab = await chrome.tabs.get(currentTabId);
+  if (tab) {
+    elements.tabTitle.textContent = tab.title || 'Sans titre';
   }
 }
 
@@ -99,23 +120,58 @@ async function updateActiveTabInfo() {
 // ============================================
 
 async function updateSensitiveStatus() {
-  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!currentTabId) {
+    isSensitive = false;
+    return;
+  }
   
-  if (tabs[0]) {
-    const response = await chrome.runtime.sendMessage({
-      type: 'IS_SENSITIVE_URL',
-      url: tabs[0].url
-    });
-    
-    if (response.sensitive) {
-      elements.sensitiveSection.classList.add('show');
-      elements.usePageBtn.disabled = true;
-      elements.openSidebarBtn.disabled = true;
-    } else {
-      elements.sensitiveSection.classList.remove('show');
-      elements.usePageBtn.disabled = false;
-      elements.openSidebarBtn.disabled = false;
-    }
+  const tab = await chrome.tabs.get(currentTabId);
+  if (!tab || !tab.url) {
+    isSensitive = false;
+    return;
+  }
+  
+  const response = await chrome.runtime.sendMessage({
+    type: 'IS_SENSITIVE_URL',
+    url: tab.url
+  });
+  
+  isSensitive = response.sensitive || false;
+  
+  if (isSensitive) {
+    elements.alertSection.style.display = 'block';
+    elements.sensitiveAlert.style.display = 'flex';
+  } else {
+    elements.alertSection.style.display = 'none';
+    elements.sensitiveAlert.style.display = 'none';
+  }
+  
+  updateButtons();
+}
+
+// ============================================
+// Gestion des boutons
+// ============================================
+
+function updateButtons() {
+  const isConnected = elements.connectionDot.classList.contains('connected');
+  
+  // Désactiver les boutons si non connecté ou site sensible
+  const disableActions = !isConnected || isSensitive;
+  
+  elements.openSidebarBtn.disabled = disableActions;
+  elements.usePageBtn.disabled = disableActions;
+  
+  // Mettre à jour les tooltips
+  if (isSensitive) {
+    elements.openSidebarBtn.title = 'Impossible sur un site sensible';
+    elements.usePageBtn.title = 'Impossible sur un site sensible';
+  } else if (!isConnected) {
+    elements.openSidebarBtn.title = 'Connectez-vous d\'abord dans les options';
+    elements.usePageBtn.title = 'Connectez-vous d\'abord dans les options';
+  } else {
+    elements.openSidebarBtn.title = 'Ouvrir le panneau de chat';
+    elements.usePageBtn.title = 'Utiliser cette page comme contexte';
   }
 }
 
@@ -125,20 +181,41 @@ async function updateSensitiveStatus() {
 
 function setupEventListeners() {
   // Ouvrir le sidebar
-  elements.openSidebarBtn.addEventListener('click', () => {
-    chrome.sidePanel.setOptions({ enabled: true });
-    chrome.sidePanel.open({ windowId: chrome.windows.WINDOW_ID_CURRENT });
+  elements.openSidebarBtn.addEventListener('click', async () => {
+    try {
+      // Activer la side panel
+      await chrome.sidePanel.setOptions({ enabled: true });
+      
+      // Ouvrir la side panel
+      await chrome.sidePanel.open({ windowId: chrome.windows.WINDOW_ID_CURRENT });
+    } catch (error) {
+      console.error('Error opening sidebar:', error);
+      // Fallback: ouvrir le popup de chat
+      chrome.runtime.openOptionsPage();
+    }
   });
   
   // Utiliser cette page
-  elements.usePageBtn.addEventListener('click', () => {
-    chrome.sidePanel.setOptions({ enabled: true });
-    chrome.sidePanel.open({ windowId: chrome.windows.WINDOW_ID_CURRENT });
+  elements.usePageBtn.addEventListener('click', async () => {
+    if (!currentTabId) return;
     
-    // Envoyer un message au service worker pour utiliser le contexte
-    chrome.runtime.sendMessage({
-      type: 'USE_PAGE_CONTEXT'
-    });
+    try {
+      // Activer la side panel
+      await chrome.sidePanel.setOptions({ enabled: true });
+      
+      // Ouvrir la side panel
+      await chrome.sidePanel.open({ windowId: chrome.windows.WINDOW_ID_CURRENT });
+      
+      // Envoyer un message pour utiliser le contexte
+      setTimeout(() => {
+        chrome.runtime.sendMessage({
+          type: 'USE_PAGE_CONTEXT',
+          tabId: currentTabId
+        });
+      }, 200);
+    } catch (error) {
+      console.error('Error:', error);
+    }
   });
   
   // Ouvrir les options
