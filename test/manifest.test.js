@@ -129,10 +129,9 @@ describe('manifest.json', () => {
   // Tests action/popup (F5)
   // ============================================
 
-  it('devrait avoir une configuration action avec popup', () => {
+  it('devrait ouvrir le side panel au clic (pas de popup)', () => {
     assert.ok(manifest.action);
-    assert.ok(manifest.action.default_popup);
-    assert.match(manifest.action.default_popup, /popup\/popup\.html$/);
+    assert.strictEqual(manifest.action.default_popup, undefined);
   });
 
   it('devrait avoir des icônes', () => {

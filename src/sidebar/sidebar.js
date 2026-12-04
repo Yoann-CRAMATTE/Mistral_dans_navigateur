@@ -12,6 +12,38 @@ let conversationHistory = [];
 let isWaitingForResponse = false;
 let currentTabId = null;
 let currentContext = null;
+let currentConversationId = null;
+let userInitials = 'U';
+
+// Thème : 'auto' suit le navigateur, 'light' ou 'dark' forcent le mode
+function applyTheme(theme) {
+  if (theme === 'light' || theme === 'dark') {
+    document.documentElement.setAttribute('data-theme', theme);
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+  }
+}
+
+chrome.storage.local.get('theme').then(({ theme }) => applyTheme(theme || 'auto'));
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.theme) {
+    applyTheme(changes.theme.newValue);
+  }
+});
+
+// Initiales tirées du profil (Options → Profil) ; « U » si aucun profil
+async function loadUserInitials() {
+  const response = await chrome.runtime.sendMessage({ type: 'GET_PROFILE' });
+  const profile = response?.profile;
+  const initials = [profile?.prénom, profile?.nom]
+    .map(part => part?.trim()?.[0])
+    .filter(Boolean)
+    .join('')
+    .toUpperCase();
+  if (initials) {
+    userInitials = initials;
+  }
+}
 
 // ============================================
 // Éléments DOM
@@ -25,7 +57,16 @@ const elements = {
   connectionStatus: document.getElementById('connectionStatus'),
   usePageBtn: document.getElementById('usePageBtn'),
   clearChatBtn: document.getElementById('clearChatBtn'),
-  closeSidebarBtn: document.getElementById('closeSidebarBtn'),
+  apiKeySetup: document.getElementById('apiKeySetup'),
+  apiKeyInput: document.getElementById('apiKeyInput'),
+  apiKeySubmit: document.getElementById('apiKeySubmit'),
+  apiKeyError: document.getElementById('apiKeyError'),
+  inputContainer: document.getElementById('inputContainer'),
+  chatContainer: document.getElementById('chatContainer'),
+  historyBtn: document.getElementById('historyBtn'),
+  historyPanel: document.getElementById('historyPanel'),
+  historyList: document.getElementById('historyList'),
+  historyEmpty: document.getElementById('historyEmpty'),
 };
 
 // ============================================
@@ -50,6 +91,7 @@ async function init() {
   
   // Charger l'historique si nécessaire
   loadConversationHistory();
+  loadUserInitials();
 }
 
 // ============================================
@@ -87,16 +129,25 @@ function handleChatMessage(message) {
     case 'COMPLETE':
       isWaitingForResponse = false;
       updateLoadingIndicator(false);
+      enableInput(true);
       conversationHistory.push({
         role: 'assistant',
         content: message.response
       });
+      saveCurrentConversation();
+      setConnectionStatus('Connecté', 'ok');
       break;
       
     case 'ERROR':
       isWaitingForResponse = false;
       updateLoadingIndicator(false);
-      showErrorMessage(message.error);
+      enableInput(true);
+      if (message.error.includes('abonnement')) {
+        showErrorMessage(message.error, { url: 'https://console.mistral.ai', label: 'Ouvrir la console Mistral' });
+        setConnectionStatus('Facturation inactive', 'billing');
+      } else {
+        showErrorMessage(message.error);
+      }
       break;
   }
 }
@@ -105,19 +156,152 @@ function handleChatMessage(message) {
 // Gestion de l'interface
 // ============================================
 
-function updateConnectionStatus() {
-  chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }, (response) => {
-    const statusDot = elements.connectionStatus.querySelector('.status-dot');
-    const statusText = elements.connectionStatus.querySelector('.status-text');
-    
-    if (response.error || !response.settings || !response.settings.apiKey) {
-      statusDot.classList.add('disconnected');
-      statusText.textContent = 'Non connecté';
-    } else {
-      statusDot.classList.remove('disconnected');
-      statusText.textContent = 'Connecté';
+async function updateConnectionStatus() {
+  const response = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
+  const statusDot = elements.connectionStatus.querySelector('.status-dot');
+  const statusText = elements.connectionStatus.querySelector('.status-text');
+  const hasKey = Boolean(response?.settings?.apiKey);
+
+  statusDot.classList.toggle('disconnected', !hasKey);
+  statusText.textContent = hasKey ? 'Connecté' : 'Non connecté';
+
+  // Sans clé API, la première chose proposée est la saisie de la clé
+  elements.apiKeySetup.hidden = hasKey;
+  elements.inputContainer.hidden = !hasKey;
+  return hasKey;
+}
+
+// state : 'ok' (vert), 'billing' (orange : clé valide, facturation inactive), 'off' (gris)
+function setConnectionStatus(label, state) {
+  const dot = elements.connectionStatus.querySelector('.status-dot');
+  dot.classList.toggle('disconnected', state === 'off');
+  dot.classList.toggle('error', state === 'billing');
+  elements.connectionStatus.querySelector('.status-text').textContent = label;
+}
+
+async function submitApiKey(event) {
+  event.preventDefault();
+  const apiKey = elements.apiKeyInput.value.trim();
+  if (!apiKey) return;
+
+  elements.apiKeySubmit.disabled = true;
+  elements.apiKeyError.hidden = true;
+
+  const response = await chrome.runtime.sendMessage({ type: 'VALIDATE_API_KEY', apiKey });
+  if (!response?.valid) {
+    elements.apiKeyError.textContent = 'Clé refusée par Mistral (ou réseau indisponible). Vérifiez-la et réessayez.';
+    elements.apiKeyError.hidden = false;
+    elements.apiKeySubmit.disabled = false;
+    return;
+  }
+
+  await chrome.runtime.sendMessage({ type: 'SAVE_SETTINGS', settings: { apiKey } });
+  elements.apiKeyInput.value = '';
+  elements.apiKeySubmit.disabled = false;
+  await updateConnectionStatus();
+  elements.messageInput.focus();
+}
+
+// ============================================
+// Historique des discussions
+// ============================================
+
+async function saveCurrentConversation() {
+  if (conversationHistory.length === 0) return;
+
+  if (!currentConversationId) {
+    currentConversationId = Date.now().toString();
+  }
+
+  const firstUserMessage = conversationHistory.find(m => m.role === 'user');
+  await chrome.runtime.sendMessage({
+    type: 'SAVE_CONVERSATION',
+    conversation: {
+      id: currentConversationId,
+      title: (firstUserMessage?.content || 'Discussion').slice(0, 60),
+      updatedAt: Date.now(),
+      messages: conversationHistory
     }
   });
+}
+
+function openSettings() {
+  const frame = document.getElementById('settingsFrame');
+  if (!frame.src) {
+    frame.src = chrome.runtime.getURL('src/options/options.html');
+  }
+  document.getElementById('settingsModal').hidden = false;
+}
+
+async function closeSettings() {
+  document.getElementById('settingsModal').hidden = true;
+  // La clé API a pu changer dans les paramètres : on rafraîchit l'état
+  await updateConnectionStatus();
+}
+
+function hideHistory() {
+  elements.historyPanel.hidden = true;
+  elements.chatContainer.hidden = false;
+}
+
+async function showHistory() {
+  const response = await chrome.runtime.sendMessage({ type: 'LIST_CONVERSATIONS' });
+  const conversations = response?.conversations || [];
+
+  elements.historyList.innerHTML = '';
+  elements.historyEmpty.hidden = conversations.length > 0;
+
+  for (const conversation of conversations) {
+    const item = document.createElement('li');
+    item.className = 'history-item';
+
+    const openButton = document.createElement('button');
+    openButton.className = 'history-item-open';
+    openButton.addEventListener('click', () => openConversation(conversation));
+
+    const title = document.createElement('span');
+    title.className = 'history-item-title';
+    title.textContent = conversation.title;
+
+    const date = document.createElement('span');
+    date.className = 'history-item-date';
+    date.textContent = new Date(conversation.updatedAt).toLocaleString('fr-FR', {
+      dateStyle: 'short',
+      timeStyle: 'short'
+    });
+
+    openButton.append(title, date);
+
+    const deleteButton = document.createElement('button');
+    deleteButton.className = 'history-item-delete';
+    deleteButton.title = 'Supprimer cette discussion';
+    deleteButton.textContent = '✕';
+    deleteButton.addEventListener('click', () => deleteConversation(conversation.id));
+
+    item.append(openButton, deleteButton);
+    elements.historyList.appendChild(item);
+  }
+
+  elements.chatContainer.hidden = true;
+  elements.historyPanel.hidden = false;
+}
+
+function openConversation(conversation) {
+  currentConversationId = conversation.id;
+  conversationHistory = [...conversation.messages];
+  elements.chatMessages.innerHTML = '';
+  for (const message of conversation.messages) {
+    appendMessage(message.role, message.content);
+  }
+  hideHistory();
+}
+
+async function deleteConversation(id) {
+  await chrome.runtime.sendMessage({ type: 'DELETE_CONVERSATION', id });
+  if (id === currentConversationId) {
+    currentConversationId = null;
+  }
+  showHistory();
 }
 
 function updateLoadingIndicator(show) {
@@ -126,7 +310,7 @@ function updateLoadingIndicator(show) {
 
 function enableInput(enable) {
   elements.messageInput.disabled = !enable;
-  elements.sendBtn.disabled = !enable;
+  elements.sendBtn.disabled = !enable || !elements.messageInput.value.trim();
 }
 
 // ============================================
@@ -161,7 +345,15 @@ function appendMessage(role, content, isStreaming = false) {
     
     const avatar = document.createElement('div');
     avatar.className = 'message-avatar';
-    avatar.textContent = role === 'user' ? 'U' : 'V';
+    if (role === 'user') {
+      avatar.textContent = userInitials;
+    } else {
+      // L'IA est identifiée par le logo de l'application
+      const logo = document.createElement('img');
+      logo.src = '../../icons/logo.svg';
+      logo.alt = 'Vibe';
+      avatar.appendChild(logo);
+    }
     messageElement.appendChild(avatar);
     
     const contentDiv = document.createElement('div');
@@ -226,10 +418,19 @@ function escapeHtml(text) {
   return div.innerHTML;
 }
 
-function showErrorMessage(error) {
+function showErrorMessage(error, link = null) {
   const errorDiv = document.createElement('div');
   errorDiv.className = 'error-message';
   errorDiv.textContent = `Erreur: ${error}`;
+  if (link) {
+    const anchor = document.createElement('a');
+    anchor.href = link.url;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    anchor.className = 'error-link';
+    anchor.textContent = link.label;
+    errorDiv.append(document.createElement('br'), anchor);
+  }
   
   elements.chatMessages.appendChild(errorDiv);
   scrollToBottom();
@@ -307,7 +508,8 @@ async function sendMessage() {
       chatPort.postMessage({
         type: 'MESSAGE',
         content: message,
-        context: currentContext
+        context: currentContext,
+        history: conversationHistory.slice(-10)
       });
     } else {
       // Fallback: utiliser onMessage
@@ -354,19 +556,48 @@ function setupEventListeners() {
     }
   });
   
+  // Saisie de la clé API
+  elements.apiKeySetup.addEventListener('submit', submitApiKey);
+
+  // Paramètres : modale dans le volet
+  document.getElementById('openOptionsBtn').addEventListener('click', openSettings);
+  document.getElementById('closeSettingsBtn').addEventListener('click', closeSettings);
+  document.getElementById('settingsModal').addEventListener('click', (e) => {
+    if (e.target.id === 'settingsModal') closeSettings();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !document.getElementById('settingsModal').hidden) closeSettings();
+  });
+
+  // Bouton d'envoi actif seulement s'il y a du texte
+  elements.messageInput.addEventListener('input', () => {
+    elements.sendBtn.disabled = !elements.messageInput.value.trim() || isWaitingForResponse;
+  });
+
   // Resize de l'input
   elements.messageInput.addEventListener('input', resizeInput);
   elements.messageInput.addEventListener('paste', resizeInput);
   
   // Utiliser la page comme contexte
   elements.usePageBtn.addEventListener('click', usePageContext);
+
+  // Historique : bascule entre la liste et la conversation
+  elements.historyBtn.addEventListener('click', () => {
+    if (elements.historyPanel.hidden) {
+      showHistory();
+    } else {
+      hideHistory();
+    }
+  });
   
   // Nouvelle conversation
+  // Pas de confirm() : il ne s'affiche pas toujours dans le panneau, et chaque discussion est déjà dans l'historique
   elements.clearChatBtn.addEventListener('click', () => {
-    if (confirm('Voulez-vous commencer une nouvelle conversation ?')) {
       elements.chatMessages.innerHTML = '';
       conversationHistory = [];
+      currentConversationId = null;
       currentContext = null;
+      hideHistory();
       
       if (chatPort) {
         chatPort.postMessage({ type: 'END' });
@@ -387,12 +618,6 @@ function setupEventListeners() {
         </div>
       `;
       elements.chatMessages.innerHTML = welcomeHtml;
-    }
-  });
-  
-  // Fermer le sidebar
-  elements.closeSidebarBtn.addEventListener('click', () => {
-    chrome.sidePanel.setOptions({ enabled: false });
   });
 }
 

@@ -11,14 +11,20 @@
     <!-- En-tête -->
     <header class="sidebar-header">
       <div class="header-content">
-        <h1>Vibe Browser</h1>
+        <span class="brand" data-tip="Vibe Browser, assistant Mistral"><img class="brand-logo" src="../../icons/logo.svg" alt="Vibe Browser" width="28" height="20"></span>
         <div class="connection-status" id="connectionStatus">
           <span class="status-dot"></span>
           <span class="status-text">Connecté</span>
         </div>
       </div>
       <div class="header-actions">
-        <button class="btn-icon" id="usePageBtn" title="Utiliser cette page comme contexte">
+        <button class="btn-icon" id="historyBtn" data-tip="Historique des discussions" aria-label="Historique des discussions">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10"/>
+            <polyline points="12,6 12,12 16,14"/>
+          </svg>
+        </button>
+        <button class="btn-icon" id="usePageBtn" data-tip="Utiliser cette page comme contexte" aria-label="Utiliser cette page comme contexte">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
             <polyline points="14,2 14,8 20,8"/>
@@ -26,19 +32,27 @@
             <line x1="16" y1="17" x2="8" y2="17"/>
           </svg>
         </button>
-        <button class="btn-icon" id="clearChatBtn" title="Nouvelle conversation">
+        <button class="btn-icon" id="clearChatBtn" data-tip="Nouvelle discussion" aria-label="Nouvelle discussion">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+            <path d="M22 12a10 10 0 0 1-14.9 8.7L2 22l1.3-5.1A10 10 0 1 1 22 12z"/>
+            <line x1="12" y1="7" x2="12" y2="17"/>
+            <line x1="7" y1="12" x2="17" y2="12"/>
           </svg>
         </button>
-        <button class="btn-close" id="closeSidebarBtn" title="Fermer">
+        <button class="btn-icon" id="openOptionsBtn" data-tip="Paramètres" aria-label="Paramètres">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <line x1="18" y1="6" x2="6" y2="18"/>
-            <line x1="6" y1="6" x2="18" y2="18"/>
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
         </button>
       </div>
     </header>
+
+    <!-- Historique des discussions (remplace la zone de chat quand ouvert) -->
+    <section class="history-panel" id="historyPanel" hidden>
+      <p class="subtle" id="historyEmpty" hidden>Aucune discussion enregistrée.</p>
+      <ul class="history-list" id="historyList"></ul>
+    </section>
 
     <!-- Zone de chat -->
     <main class="chat-container" id="chatContainer">
@@ -53,16 +67,25 @@
           </div>
           <h2>Bonjour !</h2>
           <p>Je suis Vibe, votre assistant Mistral intégré au navigateur.</p>
-          <p class="subtle">Commencez par configurer votre clé API dans les options.</p>
         </div>
       </div>
-      
+
+      <!-- Saisie de la clé API (affichée tant qu'aucune clé n'est enregistrée) -->
+      <form class="api-key-setup" id="apiKeySetup" hidden>
+        <h2>Entrez votre clé API Mistral</h2>
+        <p class="subtle">Elle reste dans votre navigateur et n'est envoyée qu'à api.mistral.ai.</p>
+        <input type="password" id="apiKeyInput" placeholder="Clé API Mistral" autocomplete="off" spellcheck="false" required>
+        <button type="submit" class="btn-primary" id="apiKeySubmit">Valider</button>
+        <p class="setup-error" id="apiKeyError" hidden></p>
+        <p class="subtle">Pas encore de clé ? Créez-la sur console.mistral.ai</p>
+      </form>
+
       <!-- Zone d'entrée -->
-      <div class="chat-input-container">
+      <div class="chat-input-container" id="inputContainer" hidden>
         <div class="input-wrapper">
           <textarea 
             id="messageInput" 
-            placeholder="Écrivez votre message ici... (Shift+Entrée pour nouvelle ligne)" 
+            placeholder="Écrivez votre message ici..."
             rows="1"
             autofocus
           ></textarea>
@@ -80,6 +103,21 @@
     <div class="loading-indicator" id="loadingIndicator">
       <div class="loader"></div>
       <span>Vibe écrit...</span>
+    </div>
+  </div>
+
+  <!-- Paramètres : modale dans le volet, affiche la page des options -->
+  <div class="settings-modal" id="settingsModal" hidden>
+    <div class="settings-dialog" role="dialog" aria-modal="true" aria-label="Paramètres">
+      <div class="settings-bar">
+      <button class="btn-icon settings-close" id="closeSettingsBtn" data-tip="Fermer les paramètres" aria-label="Fermer les paramètres">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="18" y1="6" x2="6" y2="18"/>
+          <line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+      </button>
+      </div>
+      <iframe id="settingsFrame" title="Paramètres"></iframe>
     </div>
   </div>
 
