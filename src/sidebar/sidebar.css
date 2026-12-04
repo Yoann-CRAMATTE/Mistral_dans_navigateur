@@ -63,19 +63,11 @@ body {
 .header-left {
   display: flex;
   align-items: center;
-  gap: 8px;
 }
 
 .logo {
   color: var(--primary-color);
   flex-shrink: 0;
-}
-
-.header-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: white;
-  letter-spacing: -0.5px;
 }
 
 .header-actions {
@@ -665,10 +657,6 @@ body {
   
   .sidebar-header {
     padding: 0 8px;
-  }
-  
-  .header-title {
-    font-size: 12px;
   }
   
   .model-selector {
