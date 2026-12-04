@@ -1108,23 +1108,7 @@ chrome.runtime.onConnect.addListener((port) => {
 });
 
 // ============================================
-// Ouverture de la side panel depuis l'icône
-// ============================================
-
-// Quand on clique sur l'icône de l'extension, ouvrir la side panel
-chrome.action.onClicked.addListener(async (tab) => {
-  try {
-    // Activer la side panel
-    await chrome.sidePanel.setOptions({ enabled: true });
-    
-    // Ouvrir la side panel
-    await chrome.sidePanel.open({ windowId: tab.windowId });
-  } catch (error) {
-    console.error('Error opening side panel:', error);
-  }
-});
-
-// ============================================
+// Initialisation
 // Initialisation
 // ============================================
 

@@ -53,22 +53,28 @@ async function init() {
   // Mettre à jour les boutons
   updateButtons();
   
-  // Si la side panel est disponible, l'ouvrir automatiquement
-  // et fermer le popup
-  if (chrome.sidePanel && chrome.sidePanel.open) {
-    setTimeout(async () => {
-      try {
-        await chrome.sidePanel.setOptions({ enabled: true });
-        await chrome.sidePanel.open({ windowId: chrome.windows.WINDOW_ID_CURRENT });
-        // Essayer de fermer le popup après un petit délai
-        setTimeout(() => {
+  // Ouvrir automatiquement la side panel et fermer le popup
+  setTimeout(async () => {
+    try {
+      await chrome.sidePanel.setOptions({ enabled: true });
+      await chrome.sidePanel.open({ windowId: chrome.windows.WINDOW_ID_CURRENT });
+      
+      // Fermer le popup après que la side panel soit ouverte
+      // Donner un peu de temps pour que la side panel s'affiche
+      setTimeout(() => {
+        try {
           window.close();
-        }, 500);
-      } catch (error) {
-        console.log('Side panel not available, keeping popup open');
-      }
-    }, 100);
-  }
+        } catch (e) {
+          // window.close() peut échouer si le popup n'a pas été ouvert par script
+          // C'est normal dans Chrome
+          console.log('Popup ne peut pas être fermé automatiquement');
+        }
+      }, 300);
+    } catch (error) {
+      console.error('Erreur lors de l\'ouverture de la side panel:', error);
+      // Si la side panel échoue, on garde le popup ouvert
+    }
+  }, 50);
 }
 
 // ============================================

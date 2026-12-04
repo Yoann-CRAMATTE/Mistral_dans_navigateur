@@ -347,6 +347,7 @@ body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  min-height: 0; /* Important pour flexbox nested */
 }
 
 .chat-messages {
@@ -518,6 +519,7 @@ body {
   padding: 16px;
   border-top: 1px solid var(--border-color);
   background: var(--bg-primary);
+  min-height: 80px; /* Assurer une hauteur minimale */
 }
 
 .input-wrapper {
