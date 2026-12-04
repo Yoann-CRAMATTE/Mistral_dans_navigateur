@@ -1,0 +1,22 @@
+{
+  "name": "Vibe Browser",
+  "version": "1.0.0",
+  "company": "EuropaSoft",
+  "developer": "Yoann CRAMATTE",
+  "website": "https://europasoft.eu",
+  "contact": "",
+  "copyright": "© 2026 EuropaSoft. Tous droits réservés.",
+  "description": "Extension Chrome/Edge : assistant Mistral dans un panneau latéral. Discussion, historique, contexte de la page courante.",
+  "changelog": [
+    {
+      "version": "1.0.0",
+      "date": "2026-12-04",
+      "changes": [
+        "Panneau latéral avec discussion, historique et paramètres en modale",
+        "Thème clair, sombre ou automatique",
+        "Moteur au choix : clé API Mistral, ou compte Mistral via Vibe (prototype)",
+        "Boutons Copier et Reprendre la question sous chaque réponse"
+      ]
+    }
+  ]
+}

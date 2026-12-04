@@ -4,6 +4,8 @@
  * le port de chat, la mémoire chiffrée et les modèles
  */
 
+import { sendLocal, resetLocal } from './local-engine.js';
+
 // ============================================
 // Configuration
 // ============================================
@@ -1106,9 +1108,19 @@ chrome.runtime.onConnect.addListener((port) => {
             port.postMessage({ type: 'READY' });
             break;
             
-          case 'MESSAGE':
+          case 'MESSAGE': {
+            // Moteur local (prototype) : pas de clé API, la réponse vient de Vibe via l'hôte natif
+            const { engine } = await chrome.storage.local.get('engine');
+            if (engine === 'local') {
+              sendLocal(message.content, {
+                onChunk: (chunk) => port.postMessage({ type: 'CHUNK', chunk }),
+                onDone: (full) => port.postMessage({ type: 'COMPLETE', response: full }),
+                onError: (e) => port.postMessage({ type: 'ERROR', error: e.message }),
+              });
+              break;
+            }
             const stream = await sendChatMessage(message.content, message.context, message.history);
-            
+
             handleChatStream(
               stream,
               (chunk) => {
@@ -1131,10 +1143,12 @@ chrome.runtime.onConnect.addListener((port) => {
               }
             );
             break;
-            
+          }
+
           case 'END':
             chatPort = null;
             conversationHistory = [];
+            resetLocal();
             break;
         }
       } catch (error) {

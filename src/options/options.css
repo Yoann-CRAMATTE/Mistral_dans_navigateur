@@ -610,3 +610,19 @@ body {
   white-space: nowrap;
   z-index: 1000;
 }
+
+/* Boutons Annuler / Enregistrer dans l'en-tête */
+.header-buttons {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* Section À propos */
+.about-list {
+  list-style: none;
+  margin: 12px 0 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}

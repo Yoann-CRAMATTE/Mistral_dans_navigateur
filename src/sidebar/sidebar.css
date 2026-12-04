@@ -1324,3 +1324,32 @@ body {
   --avatar-user: #FBFBF8;
   --avatar-user-text: #17171E;
 }
+
+/* Actions sous une réponse : petites icônes discrètes */
+.message-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+  opacity: 0.5;
+}
+
+.message-actions:hover {
+  opacity: 1;
+}
+
+.btn-tiny {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.btn-tiny:hover {
+  color: var(--primary-color);
+}

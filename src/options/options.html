@@ -14,14 +14,17 @@
         <h1>Vibe Browser</h1>
         <p>Configuration de l'extension</p>
       </div>
-      <button class="btn-save" id="saveBtn">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
-          <polyline points="17,21 17,13 7,13 7,21"/>
-          <polyline points="7,3 7,8 15,8"/>
-        </svg>
-        <span>Sauvegarder</span>
-      </button>
+      <div class="header-buttons">
+        <button class="btn-secondary" id="cancelBtn">Annuler</button>
+        <button class="btn-save" id="saveBtn">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
+            <polyline points="17,21 17,13 7,13 7,21"/>
+            <polyline points="7,3 7,8 15,8"/>
+          </svg>
+          <span>Enregistrer</span>
+        </button>
+      </div>
     </header>
 
     <!-- Menu latéral -->
@@ -62,6 +65,14 @@
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
         </svg>
         <span>Sécurité</span>
+      </button>
+      <button class="nav-item" data-section="about">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="12" y1="16" x2="12" y2="12"/>
+          <line x1="12" y1="8" x2="12.01" y2="8"/>
+        </svg>
+        <span>À propos</span>
       </button>
     </nav>
 
@@ -117,6 +128,17 @@
           </label>
           <p class="help-text">
             Recevez les réponses mot par mot au lieu d'attendre la réponse complète.
+          </p>
+        </div>
+
+        <div class="form-group">
+          <label for="engine">Moteur</label>
+          <select id="engine">
+            <option value="api">Clé API Mistral (facturée à l'usage)</option>
+            <option value="local">Compte Mistral via Vibe (programme local, prototype)</option>
+          </select>
+          <p class="help-text">
+            Le moteur « Vibe » demande le programme local vibe-acp et l'hôte natif installé.
           </p>
         </div>
 
@@ -308,6 +330,26 @@
             <li><strong>Actions</strong> : Toujours validées et confirmées avant exécution</li>
           </ul>
         </div>
+      </section>
+      <!-- Section À propos -->
+      <section class="options-section" id="aboutSection">
+        <h2 id="aboutName">Vibe Browser</h2>
+        <p class="section-description" id="aboutDescription"></p>
+
+        <ul class="about-list">
+          <li><strong>Version</strong> : <span id="aboutVersion"></span></li>
+          <li><strong>Éditeur</strong> : <span id="aboutCompany"></span></li>
+          <li><strong>Développeur</strong> : <span id="aboutDeveloper"></span></li>
+          <li><strong>Site</strong> : <a id="aboutWebsite" href="#" target="_blank" rel="noopener"></a></li>
+        </ul>
+
+        <h3>Ce que fait l'extension</h3>
+        <p>Vous discutez avec Mistral dans le panneau latéral. Vous pouvez envoyer le contenu de la page courante comme contexte. Elle ne clique pas, ne sélectionne rien et ne modifie pas les pages.</p>
+
+        <h3>Historique des versions</h3>
+        <div id="aboutChangelog"></div>
+
+        <p class="subtle" id="aboutCopyright"></p>
       </section>
     </main>
   </div>

@@ -130,10 +130,14 @@ function handleChatMessage(message) {
       isWaitingForResponse = false;
       updateLoadingIndicator(false);
       enableInput(true);
-      conversationHistory.push({
-        role: 'assistant',
-        content: message.response
-      });
+      {
+        const question = conversationHistory.findLast(m => m.role === 'user')?.content ?? '';
+        conversationHistory.push({
+          role: 'assistant',
+          content: message.response
+        });
+        addReplyActions(elements.chatMessages.querySelector('.message.assistant:last-of-type'), question);
+      }
       saveCurrentConversation();
       setConnectionStatus('Connecté', 'ok');
       break;
@@ -160,10 +164,13 @@ async function updateConnectionStatus() {
   const response = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
   const statusDot = elements.connectionStatus.querySelector('.status-dot');
   const statusText = elements.connectionStatus.querySelector('.status-text');
-  const hasKey = Boolean(response?.settings?.apiKey);
+  // Moteur local (prototype) : pas de clé API, Vibe répond via l'hôte natif
+  const { engine } = await chrome.storage.local.get('engine');
+  const local = engine === 'local';
+  const hasKey = local || Boolean(response?.settings?.apiKey);
 
   statusDot.classList.toggle('disconnected', !hasKey);
-  statusText.textContent = hasKey ? 'Connecté' : 'Non connecté';
+  statusText.textContent = local ? 'Vibe (local)' : hasKey ? 'Connecté' : 'Non connecté';
 
   // Sans clé API, la première chose proposée est la saisie de la clé
   elements.apiKeySetup.hidden = hasKey;
@@ -290,10 +297,47 @@ function openConversation(conversation) {
   currentConversationId = conversation.id;
   conversationHistory = [...conversation.messages];
   elements.chatMessages.innerHTML = '';
+  let lastQuestion = '';
   for (const message of conversation.messages) {
     appendMessage(message.role, message.content);
+    if (message.role === 'user') {
+      lastQuestion = message.content;
+    } else {
+      addReplyActions(elements.chatMessages.querySelector('.message.assistant:last-of-type'), lastQuestion);
+    }
   }
   hideHistory();
+}
+
+// Sous chaque réponse : copier le texte, ou reprendre la question pour la modifier et la renvoyer
+function addReplyActions(messageElement, question) {
+  if (!messageElement) return;
+  const actions = document.createElement('div');
+  actions.className = 'message-actions';
+  actions.innerHTML = `
+    <button type="button" class="btn-tiny" data-action="copy" data-tip="Copier la réponse" aria-label="Copier la réponse">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <rect x="9" y="9" width="13" height="13" rx="2"/>
+        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+      </svg>
+    </button>
+    <button type="button" class="btn-tiny" data-action="edit" data-tip="Reprendre la question" aria-label="Reprendre la question">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M12 20h9"/>
+        <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>
+      </svg>
+    </button>`;
+  actions.querySelector('[data-action="copy"]').addEventListener('click', () => {
+    const text = messageElement.querySelector('.message-text').innerText;
+    navigator.clipboard.writeText(text);
+  });
+  actions.querySelector('[data-action="edit"]').addEventListener('click', () => {
+    elements.messageInput.value = question;
+    resizeInput();
+    enableInput(true);
+    elements.messageInput.focus();
+  });
+  messageElement.querySelector('.message-content').appendChild(actions);
 }
 
 async function deleteConversation(id) {
@@ -561,12 +605,11 @@ function setupEventListeners() {
 
   // Paramètres : modale dans le volet
   document.getElementById('openOptionsBtn').addEventListener('click', openSettings);
-  document.getElementById('closeSettingsBtn').addEventListener('click', closeSettings);
-  document.getElementById('settingsModal').addEventListener('click', (e) => {
-    if (e.target.id === 'settingsModal') closeSettings();
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !document.getElementById('settingsModal').hidden) closeSettings();
+  // La fenêtre se ferme seulement par « Enregistrer » ou « Annuler » (pas de croix, pas de clic à côté)
+  window.addEventListener('message', (e) => {
+    if (e.source === document.getElementById('settingsFrame').contentWindow && e.data?.type === 'vibe-settings-close') {
+      closeSettings();
+    }
   });
 
   // Bouton d'envoi actif seulement s'il y a du texte
