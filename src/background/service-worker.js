@@ -247,7 +247,7 @@ let conversationHistory = [];
 /**
  * Envoie un message à l'API Mistral avec streaming SSE
  */
-async function sendChatMessage(message, context = null) {
+async function sendChatMessage(message, context = null, history = null) {
   const settings = await getSettings();
   
   if (!settings.apiKey) {
@@ -262,14 +262,14 @@ async function sendChatMessage(message, context = null) {
   }
   
   // Ajouter l'historique (dernières N messages)
-  const history = conversationHistory.slice(-10);
+  const past = (history ?? conversationHistory).slice(-10);
   
   const messages = [
     {
       role: 'system',
       content: 'Tu es Vibe, un assistant IA basé sur Mistral. Tu aides l\'utilisateur avec ses tâches dans le navigateur. Sois concis et utile.'
     },
-    ...history,
+    ...past,
     {
       role: 'user',
       content: prompt
@@ -292,6 +292,10 @@ async function sendChatMessage(message, context = null) {
   });
   
   if (!response.ok) {
+    // 402 : clé valide mais aucun abonnement ou budget API (le test de clé ne le détecte pas)
+    if (response.status === 402) {
+      throw new Error('Ce compte Mistral n\'a pas d\'abonnement ou de budget API actif. Activez la facturation dans la console Mistral, puis réessayez.');
+    }
     const error = await response.text();
     throw new Error(`API Error: ${response.status} - ${error}`);
   }
@@ -568,13 +572,13 @@ const ENCRYPTION_KEY_STORAGE = 'vibe-encryption-key';
  * Génère une clé de chiffrement
  */
 async function generateEncryptionKey() {
-  const keyMaterial = await window.crypto.subtle.generateKey(
+  const keyMaterial = await crypto.subtle.generateKey(
     { name: 'AES-GCM', length: 256 },
     true,
     ['encrypt', 'decrypt']
   );
   
-  const exportedKey = await window.crypto.subtle.exportKey('jwk', keyMaterial);
+  const exportedKey = await crypto.subtle.exportKey('jwk', keyMaterial);
   return exportedKey;
 }
 
@@ -582,7 +586,7 @@ async function generateEncryptionKey() {
  * Chiffre des données (S8)
  */
 async function encryptData(data, keyJwk) {
-  const key = await window.crypto.subtle.importKey(
+  const key = await crypto.subtle.importKey(
     'jwk',
     keyJwk,
     { name: 'AES-GCM' },
@@ -590,10 +594,10 @@ async function encryptData(data, keyJwk) {
     ['encrypt']
   );
   
-  const iv = window.crypto.getRandomValues(new Uint8Array(12));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
   const encodedData = new TextEncoder().encode(JSON.stringify(data));
   
-  const encrypted = await window.crypto.subtle.encrypt(
+  const encrypted = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv },
     key,
     encodedData
@@ -609,7 +613,7 @@ async function encryptData(data, keyJwk) {
  * Déchiffre des données (S8)
  */
 async function decryptData(encrypted, keyJwk) {
-  const key = await window.crypto.subtle.importKey(
+  const key = await crypto.subtle.importKey(
     'jwk',
     keyJwk,
     { name: 'AES-GCM' },
@@ -620,7 +624,7 @@ async function decryptData(encrypted, keyJwk) {
   const iv = new Uint8Array(encrypted.iv);
   const encryptedData = new Uint8Array(encrypted.data);
   
-  const decrypted = await window.crypto.subtle.decrypt(
+  const decrypted = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv },
     key,
     encryptedData
@@ -668,7 +672,8 @@ async function clearAllMemory() {
   await chrome.storage.local.remove([
     'encryptedProfile',
     ENCRYPTION_KEY_STORAGE,
-    'consentCache'
+    'consentCache',
+    'chatHistory'
   ]);
   conversationHistory = [];
 }
@@ -874,6 +879,29 @@ async function applyTemplate(template, variables = {}) {
 }
 
 // ============================================
+// Historique des discussions (stockage local, effacé par S11)
+// ============================================
+
+const MAX_CONVERSATIONS = 50;
+
+async function getConversations() {
+  const { chatHistory = [] } = await chrome.storage.local.get('chatHistory');
+  return chatHistory;
+}
+
+async function saveConversation(conversation) {
+  const list = (await getConversations()).filter(c => c.id !== conversation.id);
+  list.unshift(conversation);
+  list.sort((a, b) => b.updatedAt - a.updatedAt);
+  await chrome.storage.local.set({ chatHistory: list.slice(0, MAX_CONVERSATIONS) });
+}
+
+async function deleteConversation(id) {
+  const list = (await getConversations()).filter(c => c.id !== id);
+  await chrome.storage.local.set({ chatHistory: list });
+}
+
+// ============================================
 // Gestion des messages
 // ============================================
 
@@ -1033,6 +1061,20 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
           sendResponse({ success: true, sensitive: isSensitive });
           break;
           
+        case 'LIST_CONVERSATIONS':
+          sendResponse({ success: true, conversations: await getConversations() });
+          break;
+
+        case 'SAVE_CONVERSATION':
+          await saveConversation(request.conversation);
+          sendResponse({ success: true });
+          break;
+
+        case 'DELETE_CONVERSATION':
+          await deleteConversation(request.id);
+          sendResponse({ success: true });
+          break;
+
         case 'GET_SENSITIVE_SITES':
           sendResponse({ success: true, sites: SENSITIVE_SITES });
           break;
@@ -1065,7 +1107,7 @@ chrome.runtime.onConnect.addListener((port) => {
             break;
             
           case 'MESSAGE':
-            const stream = await sendChatMessage(message.content, message.context);
+            const stream = await sendChatMessage(message.content, message.context, message.history);
             
             handleChatStream(
               stream,
@@ -1113,6 +1155,9 @@ chrome.runtime.onConnect.addListener((port) => {
 // ============================================
 
 console.log('Vibe Browser Service Worker loaded');
+
+// Clic sur l'icône de la barre d'outils : ouvre directement le panneau latéral
+chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 
 // Vérifier si la clé API est configurée
 getSettings().then(settings => {

@@ -43,6 +43,7 @@ const elements = {
   model: document.getElementById('model'),
   maxTokens: document.getElementById('maxTokens'),
   streamingEnabled: document.getElementById('streamingEnabled'),
+  theme: document.getElementById('theme'),
   testConnectionBtn: document.getElementById('testConnectionBtn'),
   connectionStatus: document.getElementById('connectionStatus'),
   
@@ -310,6 +311,14 @@ function setupSettings() {
     `;
   });
   
+  // Thème du panneau : enregistré tout de suite, appliqué en direct par le panneau
+  chrome.storage.local.get('theme').then(({ theme }) => {
+    elements.theme.value = theme || 'auto';
+  });
+  elements.theme.addEventListener('change', () => {
+    chrome.storage.local.set({ theme: elements.theme.value });
+  });
+
   // Test de connexion
   elements.testConnectionBtn.addEventListener('click', testConnection);
   
