@@ -39,43 +39,134 @@ const SENSITIVE_SITES = [
   'n26',
   'paypal',
   'stripe',
+  'squareup',
   
   // Webmails
   'gmail',
+  'googlemail',
   'outlook',
+  'hotmail',
+  'live',
+  'msn',
   'yahoo',
+  'ymail',
   'protonmail',
+  'proton.me',
   'icloud',
+  'me.com',
   'mail.',
   'zoho',
-  
-  // Paiement
-  'paypal',
-  'stripe',
-  'Squareup',
+  'aol',
+  'fastmail',
+  'tutanota',
+  'gmx',
+  'web.de',
   
   // Hébergeurs de code
   'github',
   'gitlab',
   'bitbucket',
   'azure',
-  'aws',
+  'amazonaws',
   'google.cloud',
   'heroku',
   'vercel',
   'netlify',
+  'digitalocean',
+  'linode',
+  'vultr',
+  'githubusercontent',
+  'gitlab.io',
+  'sourceforge',
+  'codeberg',
+  'gitea',
   
-  // Autres sensibles
+  // Gouvernement Français
   'adp',
   'ameli',
+  'kRYS',
   'impots.gouv',
+  'dgfip',
   'service-public',
   'pole-emploi',
   'caf',
   'msa',
   'ars',
   'sante.fr',
+  'interieur.gouv',
+  'education.gouv',
+  'ecologie.gouv',
+  'economie.gouv',
+  'justice.gouv',
+  'defense.gouv',
+  'diplomatie.gouv',
+  'legifrance',
+  'data.gouv',
+  
+  // Santé
   'doctolib',
+  'mondocteur',
+  'qare',
+  'medecindirect',
+  'parlons-sante',
+  'healthvine',
+  
+  // Réseaux sociaux
+  'facebook',
+  'fb',
+  'instagram',
+  'twitter',
+  'x.com',
+  'linkedin',
+  'tiktok',
+  'snapchat',
+  'pinterest',
+  'reddit',
+  'tumblr',
+  'mastodon',
+  'threads',
+  'bluesky',
+  'discord',
+  'slack',
+  'whatsapp',
+  'telegram',
+  'signal',
+  
+  // Gestionnaires de mots de passe
+  '1password',
+  'lastpass',
+  'bitwarden',
+  'keepass',
+  'dashlane',
+  'nordpass',
+  'kaspersky',
+  'norton',
+  'mcafee',
+  'avast',
+  'avg',
+  'malwarebytes',
+  
+  // Autres services sensibles
+  'stripe',
+  'adyen',
+  'worldpay',
+  '2checkout',
+  'authorize.net',
+  'braintree',
+  'skrill',
+  'klarna',
+  'afterpay',
+  'payoneer',
+  'ovh',
+  'ovhcloud',
+  'scaleway',
+  'gandi',
+  'namecheap',
+  'godaddy',
+  'cloudflare',
+  'fastly',
+  'akamai',
+  '1and1'
 ];
 
 // ============================================
@@ -1059,6 +1150,7 @@ chrome.runtime.onConnect.addListener((port) => {
 });
 
 // ============================================
+// Initialisation
 // Initialisation
 // ============================================
 
