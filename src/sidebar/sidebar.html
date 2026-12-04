@@ -18,6 +18,11 @@
         </div>
       </div>
       <div class="header-actions">
+        <button class="btn-icon" id="agentBtn" data-tip="Mode Agir : Mistral agit dans l'onglet" aria-label="Mode Agir" aria-pressed="false">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 3l7 17 2.5-7.5L20 10z"/>
+          </svg>
+        </button>
         <button class="btn-icon" id="historyBtn" data-tip="Historique des discussions" aria-label="Historique des discussions">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="10"/>
@@ -103,6 +108,7 @@
     <div class="loading-indicator" id="loadingIndicator">
       <div class="loader"></div>
       <span>Vibe écrit...</span>
+      <button class="btn-tiny" id="stopAgentBtn" hidden>Arrêter</button>
     </div>
   </div>
 

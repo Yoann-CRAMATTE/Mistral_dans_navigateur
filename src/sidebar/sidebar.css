@@ -1353,3 +1353,9 @@ body {
 .btn-tiny:hover {
   color: var(--primary-color);
 }
+
+/* Mode Agir */
+#agentBtn.active {
+  color: var(--primary-color);
+  background: var(--primary-light);
+}

@@ -5,6 +5,11 @@
  */
 
 import { sendLocal, resetLocal } from './local-engine.js';
+import { runBrowserTask } from './browser-agent.js';
+
+// Modèle du mode Agir : doit accepter les images et les appels d'outils (à vérifier sur le compte)
+const AGENT_MODEL = 'mistral-medium-latest';
+let agentStop = false;
 
 // ============================================
 // Configuration
@@ -1144,6 +1149,29 @@ chrome.runtime.onConnect.addListener((port) => {
             );
             break;
           }
+
+          case 'AGENT_TASK': {
+            const settings = await getSettings();
+            if (!settings.apiKey) {
+              port.postMessage({ type: 'ERROR', error: 'Le mode Agir demande une clé API Mistral (Paramètres).' });
+              break;
+            }
+            agentStop = false;
+            runBrowserTask({
+              task: message.content,
+              apiKey: settings.apiKey,
+              model: AGENT_MODEL,
+              emit: (text) => port.postMessage({ type: 'CHUNK', chunk: text + '\n' }),
+              shouldStop: () => agentStop,
+            })
+              .then((final) => port.postMessage({ type: 'COMPLETE', response: final }))
+              .catch((e) => port.postMessage({ type: 'ERROR', error: e.message }));
+            break;
+          }
+
+          case 'STOP':
+            agentStop = true;
+            break;
 
           case 'END':
             chatPort = null;

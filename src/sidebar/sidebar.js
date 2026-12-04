@@ -13,6 +13,7 @@ let isWaitingForResponse = false;
 let currentTabId = null;
 let currentContext = null;
 let currentConversationId = null;
+let agentMode = false; // mode Agir : les messages pilotent le navigateur
 let userInitials = 'U';
 
 // Thème : 'auto' suit le navigateur, 'light' ou 'dark' forcent le mode
@@ -350,6 +351,8 @@ async function deleteConversation(id) {
 
 function updateLoadingIndicator(show) {
   elements.loadingIndicator.classList.toggle('active', show);
+  // Arrêter n'a de sens que pour une tâche du mode Agir
+  document.getElementById('stopAgentBtn').hidden = !(show && agentMode);
 }
 
 function enableInput(enable) {
@@ -549,12 +552,17 @@ async function sendMessage() {
   try {
     // Envoyer le message via le port de chat
     if (chatPort) {
-      chatPort.postMessage({
-        type: 'MESSAGE',
-        content: message,
-        context: currentContext,
-        history: conversationHistory.slice(-10)
-      });
+      if (agentMode) {
+        // Mode Agir : Mistral agit dans l'onglet (captures, clics, saisie)
+        chatPort.postMessage({ type: 'AGENT_TASK', content: message });
+      } else {
+        chatPort.postMessage({
+          type: 'MESSAGE',
+          content: message,
+          context: currentContext,
+          history: conversationHistory.slice(-10)
+        });
+      }
     } else {
       // Fallback: utiliser onMessage
       chrome.runtime.sendMessage({
@@ -605,6 +613,17 @@ function setupEventListeners() {
 
   // Paramètres : modale dans le volet
   document.getElementById('openOptionsBtn').addEventListener('click', openSettings);
+
+  // Mode Agir : bascule, et bouton Arrêter pendant une tâche
+  const agentBtn = document.getElementById('agentBtn');
+  agentBtn.addEventListener('click', () => {
+    agentMode = !agentMode;
+    agentBtn.classList.toggle('active', agentMode);
+    agentBtn.setAttribute('aria-pressed', String(agentMode));
+  });
+  document.getElementById('stopAgentBtn').addEventListener('click', () => {
+    if (chatPort) chatPort.postMessage({ type: 'STOP' });
+  });
   // La fenêtre se ferme seulement par « Enregistrer » ou « Annuler » (pas de croix, pas de clic à côté)
   window.addEventListener('message', (e) => {
     if (e.source === document.getElementById('settingsFrame').contentWindow && e.data?.type === 'vibe-settings-close') {
