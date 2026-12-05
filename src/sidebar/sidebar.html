@@ -89,12 +89,35 @@
             rows="1"
             autofocus
           ></textarea>
+          <button class="btn-mic" id="micBtn" title="Dicter un message" aria-label="Dicter un message">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="9" y="2" width="6" height="12" rx="3"/>
+              <path d="M5 11a7 7 0 0 0 14 0"/>
+              <line x1="12" y1="18" x2="12" y2="22"/>
+            </svg>
+          </button>
           <button class="btn-send" id="sendBtn" disabled title="Envoyer">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <line x1="22" y1="2" x2="11" y2="13"/>
               <polygon points="22 2 15 22 11 13 2 9 22 2"/>
             </svg>
           </button>
+        </div>
+        <!-- Documents de contexte (chips) -->
+        <div class="context-chips" id="contextChips" hidden></div>
+        <!-- Barre d'outils : documents, mode, modèle -->
+        <div class="input-toolbar">
+          <button class="btn-tool" id="addDocBtn" title="Ajouter un document de contexte" aria-label="Ajouter un document de contexte">+</button>
+          <input type="file" id="docInput" accept=".txt,.md,.csv,.json,.html" multiple hidden>
+          <select class="tool-select" id="modeSelect" title="Mode">
+            <option value="auto">Automatique</option>
+            <option value="question">Question</option>
+          </select>
+          <select class="tool-select" id="modelSelect" title="Modèle">
+            <option value="mistral-medium-latest">Mistral Medium</option>
+            <option value="mistral-small-latest">Mistral Small</option>
+            <option value="mistral-large-latest">Mistral Large</option>
+          </select>
         </div>
       </div>
     </main>
@@ -103,6 +126,7 @@
     <div class="loading-indicator" id="loadingIndicator">
       <div class="loader"></div>
       <span>Vibe écrit...</span>
+      <button class="btn-tiny" id="stopAgentBtn" hidden>Arrêter</button>
     </div>
   </div>
 
@@ -110,12 +134,6 @@
   <div class="settings-modal" id="settingsModal" hidden>
     <div class="settings-dialog" role="dialog" aria-modal="true" aria-label="Paramètres">
       <div class="settings-bar">
-      <button class="btn-icon settings-close" id="closeSettingsBtn" data-tip="Fermer les paramètres" aria-label="Fermer les paramètres">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <line x1="18" y1="6" x2="6" y2="18"/>
-          <line x1="6" y1="6" x2="18" y2="18"/>
-        </svg>
-      </button>
       </div>
       <iframe id="settingsFrame" title="Paramètres"></iframe>
     </div>

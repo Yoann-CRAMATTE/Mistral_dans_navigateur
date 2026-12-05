@@ -4,6 +4,15 @@
  * le port de chat, la mémoire chiffrée et les modèles
  */
 
+import { sendLocal, resetLocal } from './local-engine.js';
+import { runBrowserTask } from './browser-agent.js';
+
+// Modèle de l'assistant : doit accepter les images et les appels d'outils (à vérifier sur le compte)
+const AGENT_MODEL = 'mistral-medium-latest';
+// Dictée vocale, transcrite par Mistral (même clé que le chat)
+const TRANSCRIPTION_MODEL = 'voxtral-mini-latest';
+let agentStop = false;
+
 // ============================================
 // Configuration
 // ============================================
@@ -993,6 +1002,30 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
           break;
           
         // F6: Options
+        case 'TRANSCRIBE': {
+          const { apiKey } = await getSettings();
+          if (!apiKey) {
+            sendResponse({ error: 'Clé API Mistral requise pour la dictée.' });
+            break;
+          }
+          const bytes = Uint8Array.from(atob(request.audio), (c) => c.charCodeAt(0));
+          const form = new FormData();
+          form.append('file', new Blob([bytes], { type: request.mime || 'audio/webm' }), 'dictee.webm');
+          form.append('model', TRANSCRIPTION_MODEL);
+          const r = await fetch(`${MISTRAL_API_URL}/audio/transcriptions`, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${apiKey}` },
+            body: form
+          });
+          if (!r.ok) {
+            sendResponse({ error: `Transcription impossible (erreur ${r.status}).` });
+            break;
+          }
+          const data = await r.json();
+          sendResponse({ text: data.text ?? '' });
+          break;
+        }
+
         case 'GET_SETTINGS':
           const settings = await getSettings();
           sendResponse({ success: true, settings });
@@ -1106,35 +1139,48 @@ chrome.runtime.onConnect.addListener((port) => {
             port.postMessage({ type: 'READY' });
             break;
             
-          case 'MESSAGE':
-            const stream = await sendChatMessage(message.content, message.context, message.history);
-            
-            handleChatStream(
-              stream,
-              (chunk) => {
-                port.postMessage({ type: 'CHUNK', chunk });
-              },
-              (fullResponse) => {
-                conversationHistory.push({
-                  role: 'user',
-                  content: message.content
-                });
-                conversationHistory.push({
-                  role: 'assistant',
-                  content: fullResponse
-                });
-                
-                port.postMessage({ type: 'COMPLETE', response: fullResponse });
-              },
-              (error) => {
-                port.postMessage({ type: 'ERROR', error: error.message });
-              }
-            );
+          case 'MESSAGE': {
+            // Moteur local (prototype) : pas de clé API, la réponse vient de Vibe via l'hôte natif
+            const { engine } = await chrome.storage.local.get('engine');
+            if (engine === 'local') {
+              sendLocal(message.content, {
+                onChunk: (chunk) => port.postMessage({ type: 'CHUNK', chunk }),
+                onDone: (full) => port.postMessage({ type: 'COMPLETE', response: full }),
+                onError: (e) => port.postMessage({ type: 'ERROR', error: e.message }),
+              });
+              break;
+            }
+            // Moteur Mistral : l'assistant répond, ou agit sur la page si la demande le demande
+            const { apiKey } = await getSettings();
+            if (!apiKey) {
+              port.postMessage({ type: 'ERROR', error: 'Clé API Mistral requise (Paramètres).' });
+              break;
+            }
+            agentStop = false;
+            // Documents de contexte joints au message (texte uniquement)
+            const docs = (message.documents ?? []).map(d => `--- Document : ${d.name} ---\n${d.text}`).join('\n\n');
+            runBrowserTask({
+              task: docs ? `${docs}\n\n${message.content}` : message.content,
+              history: message.history ?? [],
+              apiKey,
+              model: message.model || AGENT_MODEL,
+              allowTools: message.mode !== 'question',
+              emit: (text) => port.postMessage({ type: 'CHUNK', chunk: text + '\n' }),
+              shouldStop: () => agentStop,
+            })
+              .then((final) => port.postMessage({ type: 'COMPLETE', response: final }))
+              .catch((e) => port.postMessage({ type: 'ERROR', error: e.message }));
             break;
-            
+          }
+
+          case 'STOP':
+            agentStop = true;
+            break;
+
           case 'END':
             chatPort = null;
             conversationHistory = [];
+            resetLocal();
             break;
         }
       } catch (error) {

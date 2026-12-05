@@ -13,6 +13,73 @@ let isWaitingForResponse = false;
 let currentTabId = null;
 let currentContext = null;
 let currentConversationId = null;
+// Documents de contexte joints aux messages : { name, text }
+let contextDocs = [];
+const MAX_DOC_CHARS = 20000;
+
+function renderContextChips() {
+  elements.contextChips.hidden = contextDocs.length === 0;
+  elements.contextChips.innerHTML = '';
+  contextDocs.forEach((doc, i) => {
+    const chip = document.createElement('span');
+    chip.className = 'context-chip';
+    chip.textContent = doc.name;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn-tiny';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `Retirer ${doc.name}`);
+    remove.addEventListener('click', () => {
+      contextDocs.splice(i, 1);
+      renderContextChips();
+    });
+    chip.appendChild(remove);
+    elements.contextChips.appendChild(chip);
+  });
+}
+
+// Dictée : enregistrement du micro, transcription par Mistral (Voxtral), texte inséré pour relecture
+let recorder = null;
+let recordedChunks = [];
+
+async function toggleDictation() {
+  if (recorder) {
+    recorder.stop();
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    showErrorMessage("Accès au micro refusé. Autorisez le micro pour cette extension.");
+    return;
+  }
+  recordedChunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = (e) => { if (e.data.size) recordedChunks.push(e.data); };
+  recorder.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop());
+    const blob = new Blob(recordedChunks, { type: recorder.mimeType });
+    recorder = null;
+    document.getElementById('micBtn').classList.remove('recording');
+    const audio = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',')[1]);
+      reader.readAsDataURL(blob);
+    });
+    const response = await chrome.runtime.sendMessage({ type: 'TRANSCRIBE', audio, mime: blob.type });
+    if (response?.text) {
+      elements.messageInput.value = (elements.messageInput.value ? elements.messageInput.value + ' ' : '') + response.text.trim();
+      resizeInput();
+      enableInput(true);
+      elements.messageInput.focus();
+    } else {
+      showErrorMessage(response?.error || 'Transcription impossible.');
+    }
+  };
+  recorder.start();
+  document.getElementById('micBtn').classList.add('recording');
+}
 let userInitials = 'U';
 
 // Thème : 'auto' suit le navigateur, 'light' ou 'dark' forcent le mode
@@ -53,6 +120,11 @@ const elements = {
   chatMessages: document.getElementById('chatMessages'),
   messageInput: document.getElementById('messageInput'),
   sendBtn: document.getElementById('sendBtn'),
+  contextChips: document.getElementById('contextChips'),
+  addDocBtn: document.getElementById('addDocBtn'),
+  docInput: document.getElementById('docInput'),
+  modeSelect: document.getElementById('modeSelect'),
+  modelSelect: document.getElementById('modelSelect'),
   loadingIndicator: document.getElementById('loadingIndicator'),
   connectionStatus: document.getElementById('connectionStatus'),
   usePageBtn: document.getElementById('usePageBtn'),
@@ -130,10 +202,14 @@ function handleChatMessage(message) {
       isWaitingForResponse = false;
       updateLoadingIndicator(false);
       enableInput(true);
-      conversationHistory.push({
-        role: 'assistant',
-        content: message.response
-      });
+      {
+        const question = conversationHistory.findLast(m => m.role === 'user')?.content ?? '';
+        conversationHistory.push({
+          role: 'assistant',
+          content: message.response
+        });
+        addReplyActions(elements.chatMessages.querySelector('.message.assistant:last-of-type'), question);
+      }
       saveCurrentConversation();
       setConnectionStatus('Connecté', 'ok');
       break;
@@ -160,10 +236,13 @@ async function updateConnectionStatus() {
   const response = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
   const statusDot = elements.connectionStatus.querySelector('.status-dot');
   const statusText = elements.connectionStatus.querySelector('.status-text');
-  const hasKey = Boolean(response?.settings?.apiKey);
+  // Moteur local (prototype) : pas de clé API, Vibe répond via l'hôte natif
+  const { engine } = await chrome.storage.local.get('engine');
+  const local = engine === 'local';
+  const hasKey = local || Boolean(response?.settings?.apiKey);
 
   statusDot.classList.toggle('disconnected', !hasKey);
-  statusText.textContent = hasKey ? 'Connecté' : 'Non connecté';
+  statusText.textContent = local ? 'Vibe (local)' : hasKey ? 'Connecté' : 'Non connecté';
 
   // Sans clé API, la première chose proposée est la saisie de la clé
   elements.apiKeySetup.hidden = hasKey;
@@ -290,10 +369,47 @@ function openConversation(conversation) {
   currentConversationId = conversation.id;
   conversationHistory = [...conversation.messages];
   elements.chatMessages.innerHTML = '';
+  let lastQuestion = '';
   for (const message of conversation.messages) {
     appendMessage(message.role, message.content);
+    if (message.role === 'user') {
+      lastQuestion = message.content;
+    } else {
+      addReplyActions(elements.chatMessages.querySelector('.message.assistant:last-of-type'), lastQuestion);
+    }
   }
   hideHistory();
+}
+
+// Sous chaque réponse : copier le texte, ou reprendre la question pour la modifier et la renvoyer
+function addReplyActions(messageElement, question) {
+  if (!messageElement) return;
+  const actions = document.createElement('div');
+  actions.className = 'message-actions';
+  actions.innerHTML = `
+    <button type="button" class="btn-tiny" data-action="copy" data-tip="Copier la réponse" aria-label="Copier la réponse">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <rect x="9" y="9" width="13" height="13" rx="2"/>
+        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+      </svg>
+    </button>
+    <button type="button" class="btn-tiny" data-action="edit" data-tip="Reprendre la question" aria-label="Reprendre la question">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M12 20h9"/>
+        <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>
+      </svg>
+    </button>`;
+  actions.querySelector('[data-action="copy"]').addEventListener('click', () => {
+    const text = messageElement.querySelector('.message-text').innerText;
+    navigator.clipboard.writeText(text);
+  });
+  actions.querySelector('[data-action="edit"]').addEventListener('click', () => {
+    elements.messageInput.value = question;
+    resizeInput();
+    enableInput(true);
+    elements.messageInput.focus();
+  });
+  messageElement.querySelector('.message-content').appendChild(actions);
 }
 
 async function deleteConversation(id) {
@@ -306,6 +422,7 @@ async function deleteConversation(id) {
 
 function updateLoadingIndicator(show) {
   elements.loadingIndicator.classList.toggle('active', show);
+  document.getElementById('stopAgentBtn').hidden = !show;
 }
 
 function enableInput(enable) {
@@ -509,7 +626,10 @@ async function sendMessage() {
         type: 'MESSAGE',
         content: message,
         context: currentContext,
-        history: conversationHistory.slice(-10)
+        history: conversationHistory.slice(-10),
+        mode: elements.modeSelect.value,
+        model: elements.modelSelect.value,
+        documents: contextDocs
       });
     } else {
       // Fallback: utiliser onMessage
@@ -561,12 +681,38 @@ function setupEventListeners() {
 
   // Paramètres : modale dans le volet
   document.getElementById('openOptionsBtn').addEventListener('click', openSettings);
-  document.getElementById('closeSettingsBtn').addEventListener('click', closeSettings);
-  document.getElementById('settingsModal').addEventListener('click', (e) => {
-    if (e.target.id === 'settingsModal') closeSettings();
+
+  // Arrêter la tâche en cours
+  document.getElementById('stopAgentBtn').addEventListener('click', () => {
+    if (chatPort) chatPort.postMessage({ type: 'STOP' });
   });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !document.getElementById('settingsModal').hidden) closeSettings();
+
+  // Dictée : enregistre, transcrit via Mistral, insère le texte pour relecture
+  document.getElementById('micBtn').addEventListener('click', toggleDictation);
+
+  // Mode et modèle : mémorisés, pris en compte à l'envoi suivant
+  chrome.storage.local.get(['chatMode', 'model']).then(({ chatMode, model }) => {
+    if (chatMode) elements.modeSelect.value = chatMode;
+    if (model && [...elements.modelSelect.options].some(o => o.value === model)) elements.modelSelect.value = model;
+  });
+  elements.modeSelect.addEventListener('change', () => chrome.storage.local.set({ chatMode: elements.modeSelect.value }));
+  elements.modelSelect.addEventListener('change', () => chrome.storage.local.set({ model: elements.modelSelect.value }));
+
+  // Documents de contexte : ajoutés en texte, joints à chaque message
+  elements.addDocBtn.addEventListener('click', () => elements.docInput.click());
+  elements.docInput.addEventListener('change', async () => {
+    for (const file of elements.docInput.files) {
+      const text = (await file.text()).slice(0, MAX_DOC_CHARS);
+      contextDocs.push({ name: file.name, text });
+    }
+    elements.docInput.value = '';
+    renderContextChips();
+  });
+  // La fenêtre se ferme seulement par « Enregistrer » ou « Annuler » (pas de croix, pas de clic à côté)
+  window.addEventListener('message', (e) => {
+    if (e.source === document.getElementById('settingsFrame').contentWindow && e.data?.type === 'vibe-settings-close') {
+      closeSettings();
+    }
   });
 
   // Bouton d'envoi actif seulement s'il y a du texte

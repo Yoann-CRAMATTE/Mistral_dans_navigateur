@@ -78,7 +78,8 @@ describe('manifest.json', () => {
     
     // On vérifie juste qu'on n'a pas de permissions dangereuses non autorisées
     // tabs et activeTab sont OK
-    const disallowed = ['nativeMessaging', 'identity'];
+    // nativeMessaging est autorisée : l'hôte natif Vibe (native-host/) en a besoin
+    const disallowed = ['identity'];
     
     for (const perm of disallowed) {
       assert.ok(

@@ -81,10 +81,43 @@ const elements = {
 // Initialisation
 // ============================================
 
+// Rubrique « À propos » : les informations viennent de AppInfo.json (convention du projet)
+async function loadAbout() {
+  const info = await fetch(chrome.runtime.getURL('AppInfo.json')).then(r => r.json());
+  const set = (id, value) => { document.getElementById(id).textContent = value ?? ''; };
+  set('aboutName', info.name);
+  set('aboutDescription', info.description);
+  set('aboutVersion', info.version);
+  set('aboutCompany', info.company);
+  set('aboutDeveloper', info.developer);
+  set('aboutCopyright', info.copyright);
+  const site = document.getElementById('aboutWebsite');
+  site.textContent = info.website ?? '';
+  site.href = info.website ?? '#';
+
+  const log = document.getElementById('aboutChangelog');
+  for (const entry of info.changelog ?? []) {
+    const block = document.createElement('div');
+    const title = document.createElement('p');
+    const strong = document.createElement('strong');
+    strong.textContent = `${entry.version} · ${entry.date}`;
+    title.appendChild(strong);
+    const list = document.createElement('ul');
+    for (const change of entry.changes ?? []) {
+      const li = document.createElement('li');
+      li.textContent = change;
+      list.appendChild(li);
+    }
+    block.append(title, list);
+    log.appendChild(block);
+  }
+}
+
 async function init() {
   // Charger les réglages
   await loadSettings();
-  
+  loadAbout().catch(() => { /* la rubrique reste vide si le fichier manque */ });
+
   // Charger le profil
   await loadProfile();
   
@@ -315,32 +348,16 @@ function setupSettings() {
   chrome.storage.local.get('theme').then(({ theme }) => {
     elements.theme.value = theme || 'auto';
   });
-  elements.theme.addEventListener('change', () => {
-    chrome.storage.local.set({ theme: elements.theme.value });
+  // Moteur (prototype) : « api » par défaut, « local » = Vibe via l'hôte natif
+  const engineSelect = document.getElementById('engine');
+  chrome.storage.local.get('engine').then(({ engine }) => {
+    engineSelect.value = engine || 'api';
   });
 
   // Test de connexion
   elements.testConnectionBtn.addEventListener('click', testConnection);
-  
-  // Sauvegarde automatique des paramètres
-  [elements.apiKey, elements.model, elements.maxTokens, elements.streamingEnabled].forEach(el => {
-    el.addEventListener('change', () => {
-      updateSettingFromInput(el);
-    });
-  });
-}
 
-function updateSettingFromInput(element) {
-  const id = element.id;
-  let value = element.type === 'checkbox' ? element.checked : element.value;
-  
-  if (id === 'maxTokens') {
-    value = Math.max(1, Math.min(32768, parseInt(value) || 4096));
-    element.value = value;
-  }
-  
-  currentSettings[id] = value;
-  chrome.storage.local.set({ [id]: value });
+  // Rien n'est enregistré avant « Enregistrer » : « Annuler » doit pouvoir tout défaire
 }
 
 async function testConnection() {
@@ -361,9 +378,8 @@ async function testConnection() {
     });
     
     if (response.valid) {
-      showConnectionStatus('Connexion réussie !', 'success');
+      showConnectionStatus('Connexion réussie ! Cliquez sur Enregistrer pour garder cette clé.', 'success');
       currentSettings.apiKey = apiKey;
-      chrome.storage.local.set({ apiKey: apiKey });
     } else {
       showConnectionStatus('Clé API invalide', 'error');
     }
@@ -564,15 +580,14 @@ function removeBlockedSite(site) {
 
 function setupSecurity() {
   // Auto consent
+  // Enregistrés seulement par « Enregistrer » (voir setupGlobalSave)
   elements.autoConsent.addEventListener('change', () => {
     currentSettings.autoConsent = elements.autoConsent.checked;
-    chrome.storage.local.set({ autoConsent: currentSettings.autoConsent });
   });
-  
+
   // Allow sensitive actions
   elements.allowSensitiveActions.addEventListener('change', () => {
     currentSettings.allowSensitiveActions = elements.allowSensitiveActions.checked;
-    chrome.storage.local.set({ allowSensitiveActions: currentSettings.allowSensitiveActions });
   });
   
   // Clear all data
@@ -628,6 +643,13 @@ async function clearAllData() {
 // Sauvegarde globale
 // ============================================
 
+// Dans la modale du volet, la page est une iframe : on demande au volet de la fermer
+function closeEmbedded() {
+  if (window.parent !== window) {
+    window.parent.postMessage({ type: 'vibe-settings-close' }, location.origin);
+  }
+}
+
 function setupGlobalSave() {
   elements.saveBtn.addEventListener('click', () => {
     // Sauvegarder les paramètres
@@ -637,7 +659,7 @@ function setupGlobalSave() {
     currentSettings.streamingEnabled = elements.streamingEnabled.checked;
     currentSettings.autoConsent = elements.autoConsent.checked;
     currentSettings.allowSensitiveActions = elements.allowSensitiveActions.checked;
-    
+
     chrome.storage.local.set({
       apiKey: currentSettings.apiKey,
       model: currentSettings.model,
@@ -645,13 +667,22 @@ function setupGlobalSave() {
       streamingEnabled: currentSettings.streamingEnabled,
       autoConsent: currentSettings.autoConsent,
       allowSensitiveActions: currentSettings.allowSensitiveActions,
-      additionalBlockedSites: currentSettings.additionalBlockedSites
+      additionalBlockedSites: currentSettings.additionalBlockedSites,
+      theme: elements.theme.value,
+      engine: document.getElementById('engine').value
     });
-    
+
     // Sauvegarder le profil
     saveProfile();
-    
+
+    closeEmbedded();
     showConnectionStatus('Paramètres sauvegardés !', 'success');
+  });
+
+  // Annuler : on repart de ce qui est enregistré, sans rien garder
+  document.getElementById('cancelBtn').addEventListener('click', () => {
+    closeEmbedded();
+    location.reload();
   });
 }
 
