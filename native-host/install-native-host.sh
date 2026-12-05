@@ -28,7 +28,7 @@ EOF
 )
 
 INSTALLED=0
-for BASE in "$HOME/Library/Application Support/Google/Chrome" "$HOME/Library/Application Support/Microsoft Edge"; do
+for BASE in "$HOME/Library/Application Support/Google/Chrome" "$HOME/Library/Application Support/Microsoft Edge" "$HOME/Library/Application Support/BraveSoftware/Brave-Browser"; do
   if [ -d "$BASE" ]; then
     mkdir -p "$BASE/NativeMessagingHosts"
     printf '%s\n' "$MANIFEST" > "$BASE/NativeMessagingHosts/$HOST_NAME.json"

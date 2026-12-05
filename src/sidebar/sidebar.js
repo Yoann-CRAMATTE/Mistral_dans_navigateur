@@ -13,7 +13,73 @@ let isWaitingForResponse = false;
 let currentTabId = null;
 let currentContext = null;
 let currentConversationId = null;
-let agentMode = false; // mode Agir : les messages pilotent le navigateur
+// Documents de contexte joints aux messages : { name, text }
+let contextDocs = [];
+const MAX_DOC_CHARS = 20000;
+
+function renderContextChips() {
+  elements.contextChips.hidden = contextDocs.length === 0;
+  elements.contextChips.innerHTML = '';
+  contextDocs.forEach((doc, i) => {
+    const chip = document.createElement('span');
+    chip.className = 'context-chip';
+    chip.textContent = doc.name;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn-tiny';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `Retirer ${doc.name}`);
+    remove.addEventListener('click', () => {
+      contextDocs.splice(i, 1);
+      renderContextChips();
+    });
+    chip.appendChild(remove);
+    elements.contextChips.appendChild(chip);
+  });
+}
+
+// Dictée : enregistrement du micro, transcription par Mistral (Voxtral), texte inséré pour relecture
+let recorder = null;
+let recordedChunks = [];
+
+async function toggleDictation() {
+  if (recorder) {
+    recorder.stop();
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    showErrorMessage("Accès au micro refusé. Autorisez le micro pour cette extension.");
+    return;
+  }
+  recordedChunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = (e) => { if (e.data.size) recordedChunks.push(e.data); };
+  recorder.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop());
+    const blob = new Blob(recordedChunks, { type: recorder.mimeType });
+    recorder = null;
+    document.getElementById('micBtn').classList.remove('recording');
+    const audio = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',')[1]);
+      reader.readAsDataURL(blob);
+    });
+    const response = await chrome.runtime.sendMessage({ type: 'TRANSCRIBE', audio, mime: blob.type });
+    if (response?.text) {
+      elements.messageInput.value = (elements.messageInput.value ? elements.messageInput.value + ' ' : '') + response.text.trim();
+      resizeInput();
+      enableInput(true);
+      elements.messageInput.focus();
+    } else {
+      showErrorMessage(response?.error || 'Transcription impossible.');
+    }
+  };
+  recorder.start();
+  document.getElementById('micBtn').classList.add('recording');
+}
 let userInitials = 'U';
 
 // Thème : 'auto' suit le navigateur, 'light' ou 'dark' forcent le mode
@@ -54,6 +120,11 @@ const elements = {
   chatMessages: document.getElementById('chatMessages'),
   messageInput: document.getElementById('messageInput'),
   sendBtn: document.getElementById('sendBtn'),
+  contextChips: document.getElementById('contextChips'),
+  addDocBtn: document.getElementById('addDocBtn'),
+  docInput: document.getElementById('docInput'),
+  modeSelect: document.getElementById('modeSelect'),
+  modelSelect: document.getElementById('modelSelect'),
   loadingIndicator: document.getElementById('loadingIndicator'),
   connectionStatus: document.getElementById('connectionStatus'),
   usePageBtn: document.getElementById('usePageBtn'),
@@ -351,8 +422,7 @@ async function deleteConversation(id) {
 
 function updateLoadingIndicator(show) {
   elements.loadingIndicator.classList.toggle('active', show);
-  // Arrêter n'a de sens que pour une tâche du mode Agir
-  document.getElementById('stopAgentBtn').hidden = !(show && agentMode);
+  document.getElementById('stopAgentBtn').hidden = !show;
 }
 
 function enableInput(enable) {
@@ -552,17 +622,15 @@ async function sendMessage() {
   try {
     // Envoyer le message via le port de chat
     if (chatPort) {
-      if (agentMode) {
-        // Mode Agir : Mistral agit dans l'onglet (captures, clics, saisie)
-        chatPort.postMessage({ type: 'AGENT_TASK', content: message });
-      } else {
-        chatPort.postMessage({
-          type: 'MESSAGE',
-          content: message,
-          context: currentContext,
-          history: conversationHistory.slice(-10)
-        });
-      }
+      chatPort.postMessage({
+        type: 'MESSAGE',
+        content: message,
+        context: currentContext,
+        history: conversationHistory.slice(-10),
+        mode: elements.modeSelect.value,
+        model: elements.modelSelect.value,
+        documents: contextDocs
+      });
     } else {
       // Fallback: utiliser onMessage
       chrome.runtime.sendMessage({
@@ -614,15 +682,31 @@ function setupEventListeners() {
   // Paramètres : modale dans le volet
   document.getElementById('openOptionsBtn').addEventListener('click', openSettings);
 
-  // Mode Agir : bascule, et bouton Arrêter pendant une tâche
-  const agentBtn = document.getElementById('agentBtn');
-  agentBtn.addEventListener('click', () => {
-    agentMode = !agentMode;
-    agentBtn.classList.toggle('active', agentMode);
-    agentBtn.setAttribute('aria-pressed', String(agentMode));
-  });
+  // Arrêter la tâche en cours
   document.getElementById('stopAgentBtn').addEventListener('click', () => {
     if (chatPort) chatPort.postMessage({ type: 'STOP' });
+  });
+
+  // Dictée : enregistre, transcrit via Mistral, insère le texte pour relecture
+  document.getElementById('micBtn').addEventListener('click', toggleDictation);
+
+  // Mode et modèle : mémorisés, pris en compte à l'envoi suivant
+  chrome.storage.local.get(['chatMode', 'model']).then(({ chatMode, model }) => {
+    if (chatMode) elements.modeSelect.value = chatMode;
+    if (model && [...elements.modelSelect.options].some(o => o.value === model)) elements.modelSelect.value = model;
+  });
+  elements.modeSelect.addEventListener('change', () => chrome.storage.local.set({ chatMode: elements.modeSelect.value }));
+  elements.modelSelect.addEventListener('change', () => chrome.storage.local.set({ model: elements.modelSelect.value }));
+
+  // Documents de contexte : ajoutés en texte, joints à chaque message
+  elements.addDocBtn.addEventListener('click', () => elements.docInput.click());
+  elements.docInput.addEventListener('change', async () => {
+    for (const file of elements.docInput.files) {
+      const text = (await file.text()).slice(0, MAX_DOC_CHARS);
+      contextDocs.push({ name: file.name, text });
+    }
+    elements.docInput.value = '';
+    renderContextChips();
   });
   // La fenêtre se ferme seulement par « Enregistrer » ou « Annuler » (pas de croix, pas de clic à côté)
   window.addEventListener('message', (e) => {
