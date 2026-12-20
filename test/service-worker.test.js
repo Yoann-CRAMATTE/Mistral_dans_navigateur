@@ -3,6 +3,7 @@ import assert from 'node:assert';
 
 import { installBrowserMock } from './helpers/browser-mock.js';
 import { approveWorkflow, createWorkflow } from '../src/shared/workflows.js';
+import { stopAllWorkIndicators } from '../src/background/work-indicator.js';
 
 let onRuntimeMessage = null;
 let onConnect = null;
@@ -55,25 +56,31 @@ await import('../src/background/service-worker.js');
 assert.strictEqual(typeof onRuntimeMessage, 'function');
 assert.strictEqual(typeof onConnect, 'function');
 
-beforeEach(() => {
+beforeEach(async () => {
+  if (globalThis.chrome) await stopAllWorkIndicators();
   current = installServiceWorkerMock();
   // Les listeners capturés à l'import restent les vraies fonctions du module ;
   // elles utilisent le chrome et le port neufs de ce test.
   onConnect(current.port);
 });
 
-after(() => {
+after(async () => {
+  if (globalThis.chrome) await stopAllWorkIndicators();
   delete globalThis.chrome;
 });
 
-function setWorkflow(step) {
+function setWorkflowSteps(steps) {
   const workflow = approveWorkflow(createWorkflow({
     id: 'wf-test',
     name: 'Workflow test',
-    steps: [step],
+    steps,
     now: 1,
   }));
   current.stores.local.workflows = [workflow];
+}
+
+function setWorkflow(step) {
+  setWorkflowSteps([step]);
 }
 
 function dispatch(request) {
@@ -91,6 +98,16 @@ function permissionRequests() {
   return current.port.messages.filter((message) => message.type === 'PERMISSION_REQUEST');
 }
 
+function pageScriptCalls() {
+  return current.calls.scripting.filter((call) => (
+    !call.source.includes('__vibe_work_border') && !call.source.includes('__vibe_cursor')
+  ));
+}
+
+function borderCalls() {
+  return current.calls.scripting.filter((call) => call.source.includes('__vibe_work_border'));
+}
+
 describe('Service worker - confirmation des workflows', () => {
   it('ne clique pas sur Commander sans approbation et arrête le workflow', async () => {
     current.port.approved = false;
@@ -102,7 +119,7 @@ describe('Service worker - confirmation des workflows', () => {
     assert.match(response.error, /confirmation refusée/i);
     assert.strictEqual(permissionRequests().length, 1);
     assert.strictEqual(permissionRequests()[0].request.risk, 'checkout');
-    assert.strictEqual(current.calls.scripting.length, 0);
+    assert.strictEqual(pageScriptCalls().length, 0);
   });
 
   it('exécute Commander seulement après approbation de cette étape', async () => {
@@ -113,7 +130,7 @@ describe('Service worker - confirmation des workflows', () => {
 
     assert.strictEqual(response.success, true);
     assert.strictEqual(permissionRequests().length, 1);
-    assert.strictEqual(current.calls.scripting.length, 1);
+    assert.strictEqual(pageScriptCalls().length, 1);
   });
 
   it('rejoue l’ajout au panier sans panneau de confirmation finale', async () => {
@@ -124,7 +141,31 @@ describe('Service worker - confirmation des workflows', () => {
 
     assert.strictEqual(response.success, true);
     assert.strictEqual(permissionRequests().length, 0);
-    assert.strictEqual(current.calls.scripting.length, 1);
+    assert.strictEqual(pageScriptCalls().length, 1);
+  });
+
+  it('affiche la bordure pendant le workflow et la retire à la fin', async () => {
+    current.port.approved = true;
+    setWorkflow({ type: 'click', selector: 'text=Ajouter au panier', risk: 'cart' });
+
+    const response = await dispatch({ type: 'WORKFLOW_RUN', id: 'wf-test' });
+
+    assert.strictEqual(response.success, true);
+    assert.ok(borderCalls().length >= 2);
+    assert.match(borderCalls().at(-1).source, /remove\(\)/);
+  });
+
+  it('réinstalle la bordure après une navigation de workflow', async () => {
+    setWorkflowSteps([
+      { type: 'navigate', url: 'https://example.com/' },
+      { type: 'click', selector: 'text=Ajouter au panier', risk: 'cart' },
+    ]);
+
+    const response = await dispatch({ type: 'WORKFLOW_RUN', id: 'wf-test' });
+
+    assert.strictEqual(response.success, true);
+    const installations = borderCalls().filter((call) => call.source.includes('installWorkBorder'));
+    assert.ok(installations.length >= 2);
   });
 });
 
@@ -141,6 +182,20 @@ describe('Service worker - lots d’actions', () => {
     assert.strictEqual(response.results[0].success, false);
     assert.match(response.results[0].error, /confirmation refusée/i);
     assert.strictEqual(permissionRequests().length, 1);
-    assert.strictEqual(current.calls.scripting.length, 0);
+    assert.strictEqual(pageScriptCalls().length, 0);
+  });
+
+  it('réinstalle la bordure après une navigation dans un lot', async () => {
+    const response = await dispatch({
+      type: 'EXECUTE_ACTIONS',
+      actions: [
+        { type: 'navigate', url: 'https://example.com/' },
+        { type: 'scroll', value: 100 },
+      ],
+    });
+
+    assert.strictEqual(response.success, true);
+    const installations = borderCalls().filter((call) => call.source.includes('installWorkBorder'));
+    assert.ok(installations.length >= 2);
   });
 });

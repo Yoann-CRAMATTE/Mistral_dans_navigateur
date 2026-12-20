@@ -20,10 +20,11 @@ function createStorageArea(store) {
   };
 }
 
-export function installBrowserMock(initialTabs = []) {
+export function installBrowserMock(initialTabs = [], { pageTextByUrl = {}, consentByUrl = {} } = {}) {
   const tabs = initialTabs.map((tab) => ({ ...tab }));
   const stores = { local: {}, session: {} };
-  const calls = { create: [], update: [], cdp: [], scripting: [] };
+  const calls = { create: [], update: [], cdp: [], scripting: [], events: [] };
+  const consentReads = new Map();
 
   globalThis.chrome = {
     storage: {
@@ -41,7 +42,14 @@ export function installBrowserMock(initialTabs = []) {
       },
       async create(options) {
         calls.create.push({ ...options });
-        const tab = { id: 100 + calls.create.length, title: '', active: true, ...options };
+        calls.events.push(`create:${options.url}`);
+        const tab = {
+          id: 100 + calls.create.length,
+          title: '',
+          active: true,
+          ...options,
+          consentLabels: consentByUrl[options.url] || options.consentLabels || [],
+        };
         tabs.forEach((candidate) => { candidate.active = false; });
         tabs.push(tab);
         return { ...tab };
@@ -55,12 +63,40 @@ export function installBrowserMock(initialTabs = []) {
       },
     },
     scripting: {
-      async executeScript({ target, func, args = [] }) {
-        calls.scripting.push({ tabId: target.tabId, source: func.toString(), args });
+      async executeScript({ target, func, args = [], allFrames = false }) {
+        calls.scripting.push({ tabId: target.tabId, frameIds: target.frameIds, allFrames, source: func.toString(), args });
         const source = func.toString();
-        if (source.includes('document.body?.innerText')) return [{ result: 'Page ordinaire' }];
+        const tab = tabs.find((candidate) => candidate.id === Number(target.tabId));
+        if (source.includes('collectConsentCandidates') && tab?.consentFrames) {
+          return tab.consentFrames.map((frame) => ({
+            frameId: frame.frameId,
+            result: { labels: frame.labels || [], toggles: frame.toggles || [] },
+          }));
+        }
+        if (source.includes('collectConsentCandidates')) {
+          const readIndex = consentReads.get(tab?.id) || 0;
+          consentReads.set(tab?.id, readIndex + 1);
+          return [{
+            result: {
+              labels: tab?.consentLabelsByStep?.[readIndex] ?? tab?.consentLabels ?? [],
+              toggles: tab?.consentTogglesByStep?.[readIndex] ?? tab?.consentToggles ?? [],
+            },
+          }];
+        }
+        if (source.includes('findConsentTarget')) {
+          return [{ result: { found: true, x: 20, y: 20, label: String(args[0] || '') } }];
+        }
+        if (source.includes('clickConsentDom')) {
+          return [{ result: { found: true, label: String(args[0] || '') } }];
+        }
+        if (source.includes('setConsentToggle')) {
+          return [{ result: { found: true, label: args[0]?.label, checked: args[0]?.checked } }];
+        }
+        if (source.includes('document.body?.innerText')) {
+          calls.events.push(`text:${tab?.url || ''}`);
+          return [{ result: tab?.pageText ?? pageTextByUrl[tab?.url] ?? 'Page ordinaire' }];
+        }
         if (source.includes('const needle = q.toLowerCase()')) {
-          const tab = tabs.find((candidate) => candidate.id === Number(target.tabId));
           return [{ result: { x: 20, y: 20, label: tab?.targetLabel || String(args[0] || 'Élément') } }];
         }
         if (source.includes('document.activeElement?.type')) return [{ result: false }];

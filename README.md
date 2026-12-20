@@ -1,6 +1,6 @@
 # Vibe Browser - Extension Chrome/Edge avec assistant Mistral
 
-> **Statut** : V2.0 avec additif « navigation et permissions » implémenté — 207 tests automatisés verts ; recette manuelle Chrome/Edge à effectuer
+> **Statut** : V2.0 avec additifs « navigation et permissions », « cookies et recherches multi-sources » et « indicateurs visuels » implémentés — 240 tests automatisés verts ; recette manuelle Chrome/Edge à effectuer
 
 **Vibe Browser** est une extension de navigateur (Manifest V3) inspirée des fonctionnalités publiques de *Claude for Chrome*, connectée à l'**API Mistral**. Elle permet de discuter avec un modèle Mistral en streaming, de lire la page active, de faire agir l'assistant sur la page sous contrôle utilisateur, de mémoriser un profil chiffré pour pré-remplir des formulaires, et de générer des documents à partir de modèles personnels.
 
@@ -23,6 +23,9 @@
 | F11 | Workflows enregistrés / rejouables + raccourcis `/nom` | ✅ Implémenté (V2) |
 | F12 | Tâches planifiées locales (quotidien/hebdo/mensuel) | ✅ Implémenté (V2) |
 | F13 | Stratégies administrateur (chrome.storage.managed) | ✅ Implémenté (V2) |
+| F14 | Consentement cookies automatique, y compris dans les iframes | Implémenté |
+| F15 | Recherches multi-sources séquentielles avec tableau comparatif | Implémenté |
+| F16 | Curseur orange et bordure de travail | Implémenté |
 
 ---
 
@@ -145,11 +148,19 @@
 
 Les workflows à haut risque (commande, paiement, suppression, envoi) demandent une **confirmation séparée pour chaque action concernée et à chaque exécution** ; ils ne sont **pas planifiables** (S7/S14). Le risque constaté à l'enregistrement est conservé dans l'étape, y compris pour une touche « Enter ». Un workflow « lecture seule » rejette les étapes de modification.
 
-### Multi-onglets (F10, V2)
+### Multi-onglets et recherches multi-sources (F10/F15, V2)
 
 L'assistant peut travailler sur **5 onglets maximum par tâche** : il liste les onglets avec `list_tabs` puis cible chacun avec le paramètre `tabId`. Il peut aussi utiliser `open_tab` pour ouvrir une adresse dans un nouvel onglet et `search_web` pour lancer une recherche Bing, Google ou DuckDuckGo, **sans lire l'onglet source**. Pour `navigate`, c'est l'URL de destination qui est évaluée : on peut donc quitter GitHub ou une banque pour aller sur Bing sans lire la page d'origine.
 
-Exemples : « depuis cet onglet GitHub, cherche “chapeau melon” sur Bing » ou « compare plusieurs fournisseurs de pneus 205 55 R16 et mets les résultats dans un tableau ».
+L'outil `research_sources` accepte une requête `{{query}}` et **1 à 5 URLs HTTP(S)**. Il ouvre les sources séquentiellement, traite leurs cookies avant chaque lecture, laisse les onglets ouverts et retourne leurs textes au modèle pour produire un tableau comparatif. Chaque source reste soumise aux règles d'accès et au screening S13.
+
+Exemples : « depuis cet onglet GitHub, cherche “chapeau melon” sur Bing » ou « compare les pneus 205 55 R16 sur trois fournisseurs et mets les meilleurs rapports qualité-prix dans un tableau ».
+
+### Cookies et indicateurs visuels (F14/F16)
+
+Avant une lecture, une action, une navigation ou l'ouverture d'une source, l'assistant recherche les bannières de consentement dans la page et ses iframes. Il clique sur **Tout refuser** ; à défaut, il ouvre les paramètres, désactive les options non essentielles déjà actives et enregistre uniquement le minimum essentiel. Si seul **Tout accepter** est proposé, il s'arrête et demande un arbitrage explicite dans le panneau, sans mémoriser une autorisation permanente. Une bannière apparue après le premier scan est revérifiée.
+
+Pendant les clics, un curseur orange `#FA500F` de **48 px** rend le déplacement visible. Une bordure orange de **4 px** entoure l'onglet traité pendant toute la tâche, le suit lors d'un changement d'onglet et est réinstallée après une navigation. Elle est retirée à la fin, en cas d'erreur, d'arrêt ou de déconnexion.
 
 ---
 
@@ -237,6 +248,8 @@ vibe-browser/
     ├── background/
     │   ├── service-worker.js        # Service Worker (routage, workflows, planification)
     │   ├── browser-agent.js         # Agent et outils CDP (S13, multi-onglets F10)
+    │   ├── cookie-consent.js        # Détection et clics de consentement, iframes comprises
+    │   ├── work-indicator.js        # Curseur orange et bordure de travail
     │   └── local-engine.js          # Moteur local Vibe (hôte natif)
     ├── sidebar/
     │   ├── sidebar.html             # Panneau latéral de chat
@@ -258,6 +271,7 @@ vibe-browser/
         ├── navigation.js            # URL HTTP(S) et moteurs de recherche
         ├── site-access.js           # Accès par site et règles once/always
         ├── action-policy.js         # Panier, commande et actions engageantes (S7)
+        ├── cookie-policy.js         # Refus, essentiel, paramètres et arbitrage cookies
         ├── permission-broker.js     # Arbitrage utilisateur avec timeout/disconnect
         ├── sensitive-sites.js       # Catégories nécessitant une autorisation
         ├── mistral-client.js        # Client API Mistral
@@ -289,7 +303,7 @@ npm run test:actions
 
 ### Tests implémentés
 
-État vérifié : **207 tests sur 207 passent** avec `node --test test/*.test.js`. La syntaxe de tous les JS/MJS, les JSON, les identifiants HTML, les références locales, le CSS et `git diff --check` sont également validés. Il s'agit de tests unitaires et d'intégration simulés, pas d'une mesure de couverture ni de la recette Chrome/Edge réelle.
+État vérifié : **240 tests sur 240 passent** avec `node --test test/*.test.js`. La syntaxe de tous les JS/MJS, les JSON, les identifiants HTML, les références locales, le CSS et `git diff --check` sont également validés. Il s'agit de tests unitaires et d'intégration simulés, pas d'une mesure de couverture ni de la recette Chrome/Edge réelle.
 
 | Module | Tests | Couverture |
 |--------|-------|------------|
@@ -305,8 +319,16 @@ npm run test:actions
 | admin-policies | ✅ Allowlist/blocklist, priorité admin, fail-closed (F13) | 100% |
 | navigation / action-policy | URL et recherches, panier/commande, libellés ambigus, risque conservé | Tests dédiés |
 | site-access / permission-broker | Hostname exact, once/always, admin, timeout/disconnect | Tests dédiés |
-| browser-agent | Nouvel onglet, recherche, destination, panier, libellé réel, moteur local | Tests avec Chrome simulé |
-| service-worker | Refus/approbation des workflows et lots d'actions via faux port de chat | Tests d'intégration |
+| browser-agent | Nouvel onglet, recherche, destination, panier, libellé réel, moteur local, cookies, `research_sources`, curseur et bordure | Tests avec Chrome simulé |
+| cookie-policy / cookie-consent | Refus, essentiel, paramètres, toggles, arbitrage, bannière tardive et iframes | Tests unitaires et avec Chrome simulé |
+| work-indicator | Curseur 48 px, bordure, changement d'onglet et nettoyage | Tests avec Chrome simulé |
+| service-worker | Refus/approbation des workflows et lots d'actions, bordure après navigation via faux port de chat | Tests d'intégration |
+
+### Recette manuelle Chrome/Edge restant à effectuer
+
+- Charger l'extension réelle dans Chrome et Edge, puis vérifier une bannière cookies simple et une bannière dans une iframe : refus, minimum essentiel et arbitrage avant « Tout accepter ».
+- Comparer trois fournisseurs réels avec `research_sources`, vérifier l'ouverture séquentielle des onglets, leur conservation et le tableau final.
+- Observer le curseur orange de 48 px et la bordure pendant le travail, après une navigation, lors d'un changement d'onglet, puis leur disparition à la fin, sur erreur et sur arrêt.
 
 ---
 

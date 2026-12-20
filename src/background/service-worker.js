@@ -6,6 +6,7 @@
 
 import { sendLocal, resetLocal } from './local-engine.js';
 import { runBrowserTask, configureLiveTools } from './browser-agent.js';
+import { startWorkIndicator, stopWorkIndicator, stopAllWorkIndicators } from './work-indicator.js';
 import {
   createWorkflow,
   isWorkflowApproved,
@@ -340,22 +341,30 @@ async function executeActionBatch(tabId, actions) {
   }
 
   // Exécute chaque action après les mêmes contrôles que le chat et les workflows.
+  await startWorkIndicator(tabId);
   const results = [];
-  for (const action of actions) {
-    if (action.type === 'navigate' && (await isSensitiveWithPolicies(action.url))) {
-      results.push({ success: false, error: 'Navigation vers un site non autorisé bloquée' });
-      continue;
+  try {
+    for (const action of actions) {
+      if (action.type === 'navigate' && (await isSensitiveWithPolicies(action.url))) {
+        results.push({ success: false, error: 'Navigation vers un site non autorisé bloquée' });
+        continue;
+      }
+      const access = await authorizeWorkflowStep(action, tab);
+      if (!access.allowed) {
+        results.push({ success: false, error: access.error });
+        break;
+      }
+      const result = await executeAction(tabId, action);
+      results.push(result);
+      if (action.type === 'navigate') {
+        await new Promise((r) => setTimeout(r, 400)); // laisse la navigation remplacer le document
+        await startWorkIndicator(tabId);
+      }
     }
-    const access = await authorizeWorkflowStep(action, tab);
-    if (!access.allowed) {
-      results.push({ success: false, error: access.error });
-      break;
-    }
-    const result = await executeAction(tabId, action);
-    results.push(result);
+    return results;
+  } finally {
+    await stopWorkIndicator(tabId);
   }
-  
-  return results;
 }
 
 /**
@@ -934,28 +943,34 @@ async function runWorkflow({ id, name, tabId }) {
   const tab = await chrome.tabs.get(tabId);
   if (await isSensitiveWithPolicies(tab.url)) return { success: false, error: 'Site sensible - exécution désactivée' };
 
+  await startWorkIndicator(tabId);
   workflowStop = false;
   const results = [];
-  for (const [index, step] of workflow.steps.entries()) {
-    if (workflowStop) return { success: false, error: 'Exécution arrêtée par l\'utilisateur', results };
-    if (step.type === 'navigate' && (await isSensitiveWithPolicies(step.url))) {
-      results.push({ step: index + 1, success: false, error: 'Navigation vers un site sensible bloquée (S5/F13)' });
-      continue;
+  try {
+    for (const [index, step] of workflow.steps.entries()) {
+      if (workflowStop) return { success: false, error: 'Exécution arrêtée par l\'utilisateur', results };
+      if (step.type === 'navigate' && (await isSensitiveWithPolicies(step.url))) {
+        results.push({ step: index + 1, success: false, error: 'Navigation vers un site sensible bloquée (S5/F13)' });
+        continue;
+      }
+      const actionAccess = await authorizeWorkflowStep(step, tab);
+      if (!actionAccess.allowed) {
+        results.push({ step: index + 1, success: false, error: actionAccess.error });
+        return { success: false, error: actionAccess.error, results };
+      }
+      try {
+        await chrome.scripting.executeScript({ target: { tabId }, func: executeWorkflowStep, args: [step] });
+        results.push({ step: index + 1, success: true });
+      } catch (e) {
+        results.push({ step: index + 1, success: false, error: e.message });
+      }
+      await new Promise((r) => setTimeout(r, 400)); // laisse la page réagir entre les étapes
+      if (step.type === 'navigate') await startWorkIndicator(tabId);
     }
-    const actionAccess = await authorizeWorkflowStep(step, tab);
-    if (!actionAccess.allowed) {
-      results.push({ step: index + 1, success: false, error: actionAccess.error });
-      return { success: false, error: actionAccess.error, results };
-    }
-    try {
-      await chrome.scripting.executeScript({ target: { tabId }, func: executeWorkflowStep, args: [step] });
-      results.push({ step: index + 1, success: true });
-    } catch (e) {
-      results.push({ step: index + 1, success: false, error: e.message });
-    }
-    await new Promise((r) => setTimeout(r, 400)); // laisse la page réagir entre les étapes
+    return { success: true, results };
+  } finally {
+    await stopWorkIndicator(tabId);
   }
-  return { success: true, results };
 }
 
 // ============================================
@@ -1464,8 +1479,12 @@ chrome.runtime.onConnect.addListener((port) => {
               configureLiveTools({ requestPermission: requestUserPermission, originalTask: message.content });
               sendLocal(message.content, {
                 onChunk: (chunk) => port.postMessage({ type: 'CHUNK', chunk }),
-                onDone: (full) => port.postMessage({ type: 'COMPLETE', response: full }),
-                onError: (e) => port.postMessage({ type: 'ERROR', error: e.message }),
+                onDone: (full) => {
+                  stopAllWorkIndicators().then(() => port.postMessage({ type: 'COMPLETE', response: full }));
+                },
+                onError: (e) => {
+                  stopAllWorkIndicators().then(() => port.postMessage({ type: 'ERROR', error: e.message }));
+                },
               });
               break;
             }
@@ -1497,9 +1516,11 @@ chrome.runtime.onConnect.addListener((port) => {
 
           case 'STOP':
             agentStop = true;
+            void stopAllWorkIndicators();
             break;
 
           case 'END':
+            void stopAllWorkIndicators();
             chatPort = null;
             conversationHistory = [];
             resetLocal();
@@ -1511,6 +1532,7 @@ chrome.runtime.onConnect.addListener((port) => {
     });
     
     port.onDisconnect.addListener(() => {
+      void stopAllWorkIndicators();
       permissionBroker.disconnect(port);
       chatPort = null;
       conversationHistory = [];

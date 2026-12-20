@@ -2,13 +2,21 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert';
 
 import { installBrowserMock, createToolContext } from './helpers/browser-mock.js';
-import { runTool, runLiveTool, configureLiveTools } from '../src/background/browser-agent.js';
+import { runTool, runLiveTool, configureLiveTools, runBrowserTask } from '../src/background/browser-agent.js';
 import { listSitePermissions } from '../src/shared/site-access.js';
+import { stopAllWorkIndicators } from '../src/background/work-indicator.js';
 
-afterEach(() => {
+afterEach(async () => {
   configureLiveTools();
+  if (globalThis.chrome) await stopAllWorkIndicators();
   delete globalThis.chrome;
 });
+
+function contentReadCalls(calls) {
+  return calls.scripting.filter((call) => (
+    call.source.includes('document.body?.innerText') || call.source.includes('const needle = q.toLowerCase()')
+  ));
+}
 
 describe('Agent navigateur - nouvel onglet et recherche depuis un site sensible', () => {
   it('ouvre Bing dans un nouvel onglet sans lire GitHub', async () => {
@@ -21,7 +29,8 @@ describe('Agent navigateur - nouvel onglet et recherche depuis un site sensible'
 
     assert.strictEqual(calls.create.length, 1);
     assert.strictEqual(calls.create[0].url, 'https://www.bing.com/');
-    assert.strictEqual(calls.scripting.length, 0);
+    assert.ok(calls.scripting.every((call) => call.tabId !== 1));
+    assert.strictEqual(contentReadCalls(calls).length, 0);
     assert.match(result.text, /onglet/i);
   });
 
@@ -47,7 +56,7 @@ describe('Agent navigateur - nouvel onglet et recherche depuis un site sensible'
 
     assert.strictEqual(calls.update.length, 1);
     assert.strictEqual(calls.update[0].url, 'https://www.bing.com/');
-    assert.strictEqual(calls.scripting.length, 0);
+    assert.strictEqual(contentReadCalls(calls).length, 0);
     assert.match(result.text, /Ouverture/);
   });
 });
@@ -190,5 +199,242 @@ describe('Agent navigateur - contexte du moteur local', () => {
     assert.strictEqual(requests[0].risk, 'checkout');
     assert.strictEqual(calls.cdp.length, 0);
     assert.match(result.text, /confirmation refusée/i);
+  });
+});
+
+describe('Agent navigateur - indicateurs visuels', () => {
+  it('utilise le curseur orange de 48 px avant un clic sémantique', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://www.amazon.fr/produit', active: true }]);
+    const ctx = createToolContext({ originalTask: 'Voir les détails' });
+
+    await runTool('click_element', { query: 'Voir les détails' }, ctx);
+
+    const cursorCall = calls.scripting.find((call) => call.source.includes('__vibe_cursor'));
+    assert.ok(cursorCall);
+    assert.strictEqual(cursorCall.args[2], 48);
+    assert.strictEqual(cursorCall.args[3], '#FA500F');
+  });
+
+  it('affiche la bordure pendant la tâche et la retire à la réponse finale', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://www.amazon.fr/produit', active: true }]);
+    const originalFetch = globalThis.fetch;
+    let apiCall = 0;
+    globalThis.fetch = async () => {
+      apiCall += 1;
+      const message = apiCall === 1
+        ? {
+            content: '',
+            tool_calls: [{ id: 'call-1', function: { name: 'get_page_text', arguments: '{}' } }],
+          }
+        : { content: 'Lecture terminée' };
+      return { ok: true, json: async () => ({ choices: [{ message }] }) };
+    };
+
+    try {
+      const final = await runBrowserTask({
+        task: 'Lis la page',
+        apiKey: 'test',
+        model: 'test',
+        emit() {},
+        shouldStop: () => false,
+      });
+
+      assert.strictEqual(final, 'Lecture terminée');
+      const borderCalls = calls.scripting.filter((call) => call.source.includes('__vibe_work_border'));
+      assert.ok(borderCalls.length >= 2);
+      assert.match(borderCalls.at(-1).source, /remove\(\)/);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe('Agent navigateur - cookies', () => {
+  it('refuse les cookies avant de lire la page', async () => {
+    const { calls } = installBrowserMock([{
+      id: 1,
+      url: 'https://www.amazon.fr/produit',
+      active: true,
+      consentLabels: ['Tout accepter', 'Tout refuser'],
+    }]);
+    const ctx = createToolContext({
+      originalTask: 'Lis la page',
+      requestPermission: async () => { throw new Error('Aucun arbitrage ne doit être nécessaire'); },
+    });
+
+    const result = await runTool('get_page_text', {}, ctx);
+
+    assert.strictEqual(result.text, 'Page ordinaire');
+    const targetCall = calls.scripting.find((call) => call.source.includes('findConsentTarget'));
+    assert.ok(targetCall);
+    assert.strictEqual(targetCall.args[0], 'Tout refuser');
+    assert.strictEqual(calls.cdp.length, 2);
+  });
+
+  it('stoppe avant la lecture si Tout accepter est refusé par l’utilisateur', async () => {
+    const { calls } = installBrowserMock([{
+      id: 1,
+      url: 'https://www.amazon.fr/produit',
+      active: true,
+      consentLabels: ['Tout accepter'],
+    }]);
+    const requests = [];
+    const ctx = createToolContext({
+      originalTask: 'Lis la page',
+      requestPermission: async (request) => {
+        requests.push(request);
+        return { approved: false };
+      },
+    });
+
+    const result = await runTool('get_page_text', {}, ctx);
+
+    assert.strictEqual(result.requiresApproval, true);
+    assert.strictEqual(requests.length, 1);
+    assert.strictEqual(requests[0].kind, 'cookie');
+    assert.strictEqual(contentReadCalls(calls).length, 0);
+    assert.strictEqual(calls.cdp.length, 0);
+  });
+
+  it('n’accepte tout qu’après l’approbation explicite de l’utilisateur', async () => {
+    const { calls } = installBrowserMock([{
+      id: 1,
+      url: 'https://www.amazon.fr/produit',
+      active: true,
+      consentLabels: ['Tout accepter'],
+    }]);
+    const requests = [];
+    const ctx = createToolContext({
+      originalTask: 'Lis la page',
+      requestPermission: async (request) => {
+        requests.push(request);
+        return { approved: true };
+      },
+    });
+
+    const result = await runTool('get_page_text', {}, ctx);
+
+    assert.strictEqual(result.text, 'Page ordinaire');
+    assert.strictEqual(requests.length, 1);
+    assert.strictEqual(requests[0].kind, 'cookie');
+    const targetCall = calls.scripting.find((call) => call.source.includes('findConsentTarget'));
+    assert.ok(targetCall);
+    assert.strictEqual(targetCall.args[0], 'Tout accepter');
+    assert.strictEqual(calls.cdp.length, 2);
+  });
+
+  it('traite le refus dans une iframe avec un clic DOM ciblé', async () => {
+    const { calls } = installBrowserMock([{
+      id: 1,
+      url: 'https://www.amazon.fr/produit',
+      active: true,
+      consentFrames: [
+        { frameId: 0, labels: ['Tout accepter'] },
+        { frameId: 7, labels: ['Tout refuser'] },
+      ],
+    }]);
+    const ctx = createToolContext({ originalTask: 'Lis la page' });
+
+    const result = await runTool('get_page_text', {}, ctx);
+
+    assert.strictEqual(result.text, 'Page ordinaire');
+    const domCall = calls.scripting.find((call) => call.source.includes('clickConsentDom'));
+    assert.ok(domCall);
+    assert.deepStrictEqual(domCall.frameIds, [7]);
+    assert.strictEqual(calls.cdp.length, 0);
+  });
+
+  it('revérifie les cookies si la bannière apparaît après le premier scan', async () => {
+    const { calls } = installBrowserMock([{
+      id: 1,
+      url: 'https://www.amazon.fr/produit',
+      active: true,
+      consentLabelsByStep: [[], ['Tout refuser']],
+    }]);
+    const ctx = createToolContext({ originalTask: 'Lis la page' });
+
+    await runTool('get_page_text', {}, ctx);
+    await runTool('get_page_text', {}, ctx);
+
+    const targetCalls = calls.scripting.filter((call) => call.source.includes('findConsentTarget'));
+    assert.strictEqual(targetCalls.length, 1);
+    assert.strictEqual(targetCalls[0].args[0], 'Tout refuser');
+  });
+});
+
+describe('Agent navigateur - recherche multi-sources', () => {
+  it('ouvre et lit les sources séquentiellement puis retourne leurs textes', async () => {
+    const oneUrl = 'https://one.example/search?q=pneu%20205%2055%20R16';
+    const twoUrl = 'https://two.example/search?q=pneu%20205%2055%20R16';
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://github.com/', active: true }], {
+      pageTextByUrl: { [oneUrl]: 'Texte un', [twoUrl]: 'Texte deux' },
+    });
+    const ctx = createToolContext({ originalTask: 'Compare les pneus' });
+
+    const result = await runTool('research_sources', {
+      query: 'pneu 205 55 R16',
+      sources: [
+        { name: 'Un', searchUrl: 'https://one.example/search?q={{query}}' },
+        { name: 'Deux', searchUrl: 'https://two.example/search?q={{query}}' },
+      ],
+    }, ctx);
+
+    assert.doesNotMatch(result.text, /Outil inconnu/);
+    assert.deepStrictEqual(calls.create.map((call) => call.url), [oneUrl, twoUrl]);
+    assert.deepStrictEqual(
+      calls.events.filter((event) => event.startsWith('create:') || event.startsWith('text:')),
+      [`create:${oneUrl}`, `text:${oneUrl}`, `create:${twoUrl}`, `text:${twoUrl}`],
+    );
+    const results = JSON.parse(result.text);
+    assert.deepStrictEqual(results.map((entry) => entry.name), ['Un', 'Deux']);
+    assert.deepStrictEqual(results.map((entry) => entry.text), ['Texte un', 'Texte deux']);
+    assert.deepStrictEqual(results.map((entry) => entry.tabId), [101, 102]);
+  });
+
+  it('refuse les URLs incomplètes, non web et les listes de plus de cinq sources', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://github.com/', active: true }]);
+    const ctx = createToolContext({ originalTask: 'Compare' });
+
+    const missing = await runTool('research_sources', {
+      query: 'pneu',
+      sources: [{ name: 'Un', searchUrl: 'https://one.example/search' }],
+    }, ctx);
+    assert.match(missing.text, /query/i);
+
+    const invalid = await runTool('research_sources', {
+      query: 'pneu',
+      sources: [{ name: 'Un', searchUrl: 'javascript:alert({{query}})' }],
+    }, ctx);
+    assert.match(invalid.text, /http/i);
+
+    const tooMany = await runTool('research_sources', {
+      query: 'pneu',
+      sources: Array.from({ length: 6 }, (_, index) => ({
+        name: `Source ${index}`,
+        searchUrl: `https://example${index}.com/search?q={{query}}`,
+      })),
+    }, ctx);
+    assert.match(tooMany.text, /5/);
+    assert.strictEqual(calls.create.length, 0);
+  });
+
+  it('traite les cookies sur chaque nouvel onglet avant sa lecture', async () => {
+    const url = 'https://one.example/search?q=pneu';
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://github.com/', active: true }], {
+      pageTextByUrl: { [url]: 'Texte un' },
+      consentByUrl: { [url]: ['Tout refuser'] },
+    });
+    const ctx = createToolContext({ originalTask: 'Compare' });
+
+    const result = await runTool('research_sources', {
+      query: 'pneu',
+      sources: [{ name: 'Un', searchUrl: 'https://one.example/search?q={{query}}' }],
+    }, ctx);
+
+    const targetCall = calls.scripting.find((call) => call.source.includes('findConsentTarget'));
+    assert.ok(targetCall);
+    assert.strictEqual(targetCall.args[0], 'Tout refuser');
+    assert.strictEqual(calls.cdp.length, 2);
+    assert.strictEqual(JSON.parse(result.text)[0].text, 'Texte un');
   });
 });

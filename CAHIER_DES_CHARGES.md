@@ -6,7 +6,7 @@
 |---|---|
 | **Version** | 2.0 (validée) |
 | **Base** | Acquis de la V1 + analyse comparative « Claude in Chrome » (Anthropic) — la V1 reste récupérable dans l'historique git |
-| **Statut** | Validé pour développement — additif « navigation et permissions » validé et implémenté |
+| **Statut** | Validé pour développement — additifs « navigation et permissions », « cookies et recherches multi-sources » et « indicateurs visuels » validés et implémentés |
 | **Cible navigateurs** | Chrome 116+, Edge (chromium) — **inchangé** |
 | **Modèle d'authentification** | Clé API Mistral (La Plateforme) ou compte Mistral via hôte natif Vibe — **inchangé** |
 
@@ -37,6 +37,13 @@
 - **Panier et commande** : l'ajout au panier est autorisé sur demande. La commande finale, le paiement, l'envoi et la suppression exigent une approbation séparée au moment de l'action, même si la demande initiale les mentionnait. Cette approbation n'est jamais mémorisée.
 - **Cible réelle** : le libellé trouvé dans la page est revérifié avant le clic. Un clic par coordonnées, une touche ou un libellé ambigu (« OK », « Continuer ») pendant une commande demande confirmation.
 - **Données sensibles et contenu menaçant** : mots de passe et cartes bancaires jamais saisis automatiquement ; un contenu détecté comme menaçant reste fail-closed et demande un arbitrage.
+
+### 0.2 Additif validé — cookies, recherches multi-sources et indicateurs visuels
+
+- **Cookies** : avant toute lecture, action, navigation ou ouverture de source, rechercher la bannière dans la page et ses iframes. Choisir « Tout refuser » ; à défaut, ouvrir les paramètres, désactiver les options non essentielles déjà actives et enregistrer le minimum essentiel. Ne jamais cliquer sur « Tout accepter » sans approbation explicite dans le panneau, sans autorisation permanente. Revérifier les bannières apparues après le premier scan.
+- **Recherche multi-sources** : `research_sources` accepte une requête `{{query}}` et 1 à 5 URLs HTTP(S), ouvre les sources séquentiellement, traite leurs cookies, laisse les onglets ouverts et retourne leurs textes au modèle pour produire un tableau comparatif. F4, F10 et S13 restent applicables à chaque source.
+- **Curseur** : pendant les clics, afficher un curseur orange `#FA500F` de 48 px minimum.
+- **Bordure de travail** : afficher une bordure orange de 4 px sur l'onglet traité pendant toute la tâche, la déplacer lors d'un changement d'onglet et la réinstaller après une navigation. La retirer dans tous les cas à la fin, sur erreur, arrêt ou déconnexion.
 
 ---
 
@@ -72,6 +79,9 @@ Toute personne disposant d'un compte Mistral La Plateforme et d'une clé API (gr
 | F11 | **Workflows enregistrés / rejouables** | Enregistrer une séquence d'actions, la stocker **localement**, la rejouer à la demande ou via `/nom`. **Approbation à la création et à chaque modification** ; validation S6 rejouée et bouton d'arrêt permanent. Les actions ordinaires sont rejouées sans confirmation étape par étape, mais chaque commande, paiement, envoi ou suppression redemande une **confirmation séparée au moment de l'action**. Le risque constaté à l'enregistrement est conservé dans l'étape. |
 | F12 | **Tâches planifiées** | Exécuter un workflow F11 à intervalle (quotidien, hebdo, mensuel) via `chrome.alarms`, **100 % local, sans backend**. Activation explicite par workflow. Journal des exécutions local et purgeable, notification après chaque exécution. **Contrainte documentée** : ne s'exécute que lorsque le navigateur tourne (limite MV3). |
 | F13 | **Contrôles admin (équipes/entreprises)** | Déploiement de **stratégies navigateur** (Chrome/Edge enterprise policies via `chrome.storage.managed`, lecture seule pour l'extension) : blocklist/allowlist de sites imposée, verrouillage de réglages (ex. interdire l'exécution automatique des workflows). **Les stratégies admin priment sur les réglages utilisateur**, valeurs par défaut fail-closed. |
+| F14 | **Consentement cookies automatique** | Refus global prioritaire, sinon minimum essentiel via les paramètres et toggles ; iframes et bannières tardives prises en charge. « Tout accepter » exige un arbitrage explicite, jamais persistant. |
+| F15 | **Recherches multi-sources** | `research_sources` ouvre séquentiellement 1 à 5 sources HTTP(S) pour une requête `{{query}}`, traite leurs cookies, laisse les onglets ouverts et fournit leurs textes pour un tableau comparatif. |
+| F16 | **Indicateurs visuels de travail** | Curseur orange de 48 px pendant les clics ; bordure orange de 4 px sur l'onglet actif de la tâche, suivant les onglets et navigations, retirée à la fin, sur erreur, arrêt ou déconnexion. |
 
 ## 4. Hors périmètre V2
 
@@ -124,7 +134,9 @@ extension/
 ├── manifest.json                    # MV3, service worker module, side panel (+ permission alarms)
 ├── src/background/
 │   ├── service-worker.js            # routage, workflows, planification, broker de permissions
-│   ├── browser-agent.js             # outils navigateur, open_tab/search_web, politique des cibles
+│   ├── browser-agent.js             # outils navigateur, open_tab/search_web/research_sources, politique des cibles
+│   ├── cookie-consent.js            # consentement dans la page et les iframes
+│   ├── work-indicator.js            # curseur orange et bordure de travail
 │   └── local-engine.js              # moteur local Vibe, relié au même broker
 ├── src/sidebar/                     # chat + permission.css (carte d'arbitrage utilisateur)
 ├── src/popup/                       # popup
@@ -133,6 +145,7 @@ extension/
     ├── navigation.js                # URL HTTP(S) et recherches Bing/Google/DuckDuckGo
     ├── site-access.js               # décision par site, rules once/always, priorités admin
     ├── action-policy.js             # panier, checkout, actions engageantes, données sensibles
+    ├── cookie-policy.js             # refus, essentiel, paramètres et arbitrage cookies
     ├── permission-broker.js         # demandes/réponses utilisateur avec timeout et disconnect
     ├── sensitive-sites.js           # catégories nécessitant une autorisation
     ├── prompt-guard.js              # screening anti-injection S13
@@ -166,9 +179,10 @@ Flux : popup/sidebar → `chrome.runtime` → service worker → `chrome.scripti
 
 - Tests unitaires V1 conservés : manifest, contrats de messages, validation d'actions, sites sensibles, extraction de contexte, client Mistral (SSE + erreurs HTTP), prompts/publipostage, chiffrement.
 - **Tests navigation et permissions** : URL/recherche, intention panier/commande, hostname exact, règles once/always, priorités admin, broker avec timeout/disconnect, GitHub/Amazon/Bing autorisés, nouvel onglet depuis une page sensible, libellé réel revérifié, moteur local, workflows et lots d'actions avec faux port de chat.
-- **État vérifié** : 207 tests `node:test` verts, syntaxe de tous les JS/MJS, validation JSON, identifiants HTML et références locales, CSS et `git diff --check`.
-- Check : syntaxe de tous les fichiers JS + validation JSON des manifests.
+- **Tests cookies, recherches et indicateurs** : refus, essentiel, paramètres et toggles, arbitrage avant « Tout accepter », iframes, bannière tardive, `research_sources` séquentiel et validé, cookies par source, curseur 48 px, cycle de la bordure et réinstallation après navigation dans un workflow ou un lot.
+- **État vérifié** : 240 tests `node:test` verts, syntaxe de tous les JS/MJS, validation JSON, identifiants HTML et références locales, CSS et `git diff --check`.
 - Recette manuelle : chargement non empaqueté sur Chrome **et** Edge, chat réel, GitHub vers Bing « chapeau melon » sans lire GitHub, recherche dans un nouvel onglet, lecture/comparatif Amazon, autorisation banque une fois/toujours puis révocation dans Options, ajout au panier, refus puis approbation séparée de Commander, workflow avec action engageante, remplissage F8, génération F9, tâche multi-onglets, exécution planifiée d'un workflow sans risque, page à contenu injecté et stratégie admin imposée.
+- **Recette ajoutée F14–F16** : bannières cookies réelles simples et en iframe, refus/essentiel/arbitrage, comparatif d'au moins trois fournisseurs avec onglets conservés et tableau final, curseur visible, bordure pendant le travail et après navigation, changement d'onglet, disparition à la fin, sur erreur et sur arrêt.
 
 ## 11. Livrables
 
@@ -194,4 +208,4 @@ Flux : popup/sidebar → `chrome.runtime` → service worker → `chrome.scripti
 
 ---
 
-**Statut** : V2.0 **validée**, avec additif « navigation et permissions » validé et implémenté — référentiel unique du projet (la V1.0 reste récupérable dans l'historique git). Les 207 tests automatisés et les contrôles statiques sont verts. Reste la recette manuelle dans Chrome et Edge installés, notamment les gestes réellement déclenchés dans le panneau latéral.
+**Statut** : V2.0 **validée**, avec les additifs « navigation et permissions », « cookies et recherches multi-sources » et « indicateurs visuels » validés et implémentés — référentiel unique du projet (la V1.0 reste récupérable dans l'historique git). Les 240 tests automatisés et les contrôles statiques sont verts. Reste la recette manuelle dans Chrome et Edge installés, notamment les bannières cookies réelles et iframes, les comparatifs multi-sources, le curseur, la bordure et les gestes réellement déclenchés dans le panneau latéral.

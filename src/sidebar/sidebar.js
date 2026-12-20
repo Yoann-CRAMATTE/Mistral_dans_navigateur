@@ -314,19 +314,27 @@ function showPermissionRequest(id, request) {
   currentPermissionId = id;
   const isSite = request.kind === 'site';
   const isAction = request.kind === 'action';
+  const isCookie = request.kind === 'cookie';
 
   elements.permissionTitle.textContent = isSite
     ? 'Accès à un site requis'
-    : isAction ? 'Confirmation de cette action requise' : 'Contenu à vérifier';
+    : isCookie
+      ? 'Choix de cookies requis'
+      : isAction ? 'Confirmation de cette action requise' : 'Contenu à vérifier';
   elements.permissionReason.textContent = request.reason || 'Ton autorisation est requise pour continuer.';
-  elements.permissionTarget.textContent = isSite
+  elements.permissionTarget.textContent = isSite || isCookie
     ? request.hostname || request.url || ''
     : request.summary || request.url || request.tool || '';
-  elements.permissionOnce.textContent = isSite ? 'Autoriser une fois' : 'Confirmer cette action';
+  elements.permissionDeny.textContent = isCookie ? 'Ne pas accepter' : 'Refuser';
+  elements.permissionOnce.textContent = isSite
+    ? 'Autoriser une fois'
+    : isCookie ? 'Tout accepter une fois' : 'Confirmer cette action';
   elements.permissionAlways.hidden = !isSite;
   elements.permissionNote.textContent = isSite
     ? 'La règle s’applique au hostname exact. « Une fois » expire avec la session du navigateur.'
-    : 'Cette approbation vaut uniquement pour cette action ; elle ne sera pas mémorisée.';
+    : isCookie
+      ? 'Ce choix exceptionnel est explicite et vaut uniquement pour cette page.'
+      : 'Cette approbation vaut uniquement pour cette action ; elle ne sera pas mémorisée.';
   elements.permissionCard.hidden = false;
 }
 
