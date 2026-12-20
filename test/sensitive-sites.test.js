@@ -130,7 +130,6 @@ describe('Sites sensibles', async () => {
 
     it('devrait détecter les hébergeurs de code', () => {
       const codeHosting = [
-        'https://github.com',
         'https://gitlab.com',
         'https://bitbucket.org',
         'https://azure.com',
@@ -148,6 +147,11 @@ describe('Sites sensibles', async () => {
           `Devrait détecter ${url} comme sensible (hébergement code)`
         );
       }
+    });
+
+    it('ne bloque plus GitHub par défaut', () => {
+      assert.ok(!isSensitiveUrl('https://github.com/Yoann-CRAMATTE/Mistral_dans_navigateur'));
+      assert.ok(!isSensitiveUrl('https://www.github.com/'));
     });
 
     it('devrait détecter les sites gouvernementaux français', () => {
@@ -345,7 +349,7 @@ describe('Sites sensibles', async () => {
       assert.ok(patterns.length > 0);
       assert.ok(patterns.includes('gmail'));
       assert.ok(patterns.includes('bnpparibas'));
-      assert.ok(patterns.includes('github'));
+      assert.ok(patterns.includes('gitlab'));
     });
 
     it('isInCategory devrait détecter les sites d\'une catégorie', () => {

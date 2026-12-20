@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Vibe Browser - Options</title>
   <link rel="stylesheet" href="options.css">
+  <link rel="stylesheet" href="site-access-panel.css">
 </head>
 <body>
   <div class="options-container">
@@ -67,6 +68,13 @@
           <polyline points="12,6 12,12 16,14"/>
         </svg>
         <span>Planification</span>
+      </button>
+      <button class="nav-item" data-section="siteAccess">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"/>
+          <path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/>
+        </svg>
+        <span>Accès sites</span>
       </button>
       <button class="nav-item" data-section="blocked">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -280,8 +288,10 @@
         <h2>Workflows</h2>
         <p class="section-description">
           Enregistrez une séquence d'actions depuis le panneau de chat (bouton ●), puis approuvez-la ici.
-          Un workflow approuvé s'exécute sans confirmation à chaque étape, avec screening de sécurité à chaque action.
-          Toute modification exige une nouvelle approbation. Lancez-le dans le chat avec <code>/nom_du_workflow</code>.
+          Un workflow approuvé rejoue les actions ordinaires sans confirmation étape par étape.
+          Les commandes, paiements, envois et suppressions redemandent une confirmation séparée
+          au moment de chaque action concernée. Toute modification exige une nouvelle approbation.
+          Lancez-le dans le chat avec <code>/nom_du_workflow</code>.
         </p>
         <div class="templates-list" id="workflowsList">
           <p class="empty-state">Aucun workflow enregistré</p>
@@ -317,6 +327,54 @@
         <div class="templates-list" id="scheduleJournal">
           <p class="empty-state">Aucune exécution</p>
         </div>
+      </section>
+
+      <!-- Section Accès sites -->
+      <section class="options-section" id="siteAccessSection">
+        <h2>Accès aux sites</h2>
+        <p class="section-description">
+          La navigation, la lecture et la recherche sont autorisées sur les sites ordinaires.
+          Les banques, webmails, pages d’administration et autres catégories sensibles demandent
+          ton autorisation. Ajoute ici une règle pour un hostname exact, sans suffixes trompeurs.
+        </p>
+
+        <form id="siteAccessForm" class="site-access-form">
+          <div class="form-group">
+            <label for="siteAccessHostname">Hostname</label>
+            <input type="text" id="siteAccessHostname" placeholder="exemple.com" autocomplete="off" required>
+          </div>
+          <div class="site-access-form-row">
+            <div class="form-group">
+              <label for="siteAccessDecision">Décision</label>
+              <select id="siteAccessDecision">
+                <option value="allow">Autoriser</option>
+                <option value="ask">Demander à chaque fois</option>
+                <option value="block">Bloquer</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="siteAccessScope">Portée</label>
+              <select id="siteAccessScope">
+                <option value="always">Toujours</option>
+                <option value="once">Session uniquement</option>
+              </select>
+            </div>
+            <button type="submit" class="btn-primary">Ajouter la règle</button>
+          </div>
+        </form>
+
+        <div class="site-access-list" id="siteAccessList">
+          <p class="empty-state">Aucune règle personnalisée</p>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn-secondary" id="siteAccessClear">Effacer toutes les règles</button>
+        </div>
+        <p class="site-access-status" id="siteAccessStatus" role="status"></p>
+        <p class="help-text">
+          Les commandes, paiements, envois et suppressions demandent toujours une confirmation
+          séparée dans le chat, même sur un site autorisé. Les mots de passe et cartes bancaires
+          ne sont jamais saisis automatiquement.
+        </p>
       </section>
 
       <!-- Section Sites bloqués -->
@@ -361,16 +419,6 @@
           </p>
         </div>
 
-        <div class="form-group">
-          <label>
-            <input type="checkbox" id="allowSensitiveActions">
-            <span>Autoriser les actions sur les sites sensibles (non recommandé)</span>
-          </label>
-          <p class="help-text warning">
-            ⚠️ Cela peut exposer des données sensibles. Utilisez avec prudence.
-          </p>
-        </div>
-
         <div class="form-actions">
           <button class="btn-danger" id="clearAllDataBtn">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -386,8 +434,8 @@
             <li><strong>Clé API</strong> : Stockée localement, jamais envoyée ailleurs que vers api.mistral.ai</li>
             <li><strong>Profil</strong> : Chiffré localement avec AES-GCM</li>
             <li><strong>Modèles</strong> : Stockés dans IndexedDB, jamais envoyés à l'API</li>
-            <li><strong>Sites sensibles</strong> : Liste étendue, fail-closed par défaut</li>
-            <li><strong>Actions</strong> : Toujours validées et confirmées avant exécution</li>
+            <li><strong>Sites sensibles</strong> : autorisation par hostname exact, pour la session ou durablement</li>
+            <li><strong>Actions</strong> : panier sur demande ; commande, paiement, envoi et suppression avec confirmation séparée</li>
           </ul>
         </div>
       </section>
@@ -404,7 +452,7 @@
         </ul>
 
         <h3>Ce que fait l'extension</h3>
-        <p>Vous discutez avec Mistral dans le panneau latéral. Vous pouvez envoyer le contenu de la page courante comme contexte. Elle ne clique pas, ne sélectionne rien et ne modifie pas les pages.</p>
+        <p>Vous discutez avec Mistral dans le panneau latéral. L’assistant peut lire des pages ordinaires, ouvrir un nouvel onglet, faire une recherche web et agir sur les pages avec ton autorisation. Les sites sensibles passent par un panneau d’accès et les actions engageantes par une confirmation séparée.</p>
 
         <h3>Historique des versions</h3>
         <div id="aboutChangelog"></div>
@@ -415,5 +463,6 @@
   </div>
 
   <script src="options.js"></script>
+  <script src="site-access-panel.js"></script>
 </body>
 </html>

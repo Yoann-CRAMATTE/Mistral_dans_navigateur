@@ -1,6 +1,7 @@
 /**
- * Vibe Browser - Liste des sites sensibles (F4, S2, S4, S5)
- * Ces sites seront automatiquement bloqués pour la lecture et les actions
+ * Vibe Browser - Catégories de sites nécessitant une autorisation (F4, S2, S4, S5)
+ * La politique site-access les fait passer en « ask » ; les sites ordinaires,
+ * dont GitHub, Amazon et Bing, sont autorisés par défaut.
  */
 
 // ============================================
@@ -99,7 +100,6 @@ export const SENSITIVE_SITES = [
   { pattern: 'payoneer', category: SensitiveCategories.PAYMENTS },
   
   // === Hébergeurs de code ===
-  { pattern: 'github', category: SensitiveCategories.CODE_HOSTING },
   { pattern: 'gitlab', category: SensitiveCategories.CODE_HOSTING },
   { pattern: 'bitbucket', category: SensitiveCategories.CODE_HOSTING },
   { pattern: 'azure', category: SensitiveCategories.CODE_HOSTING, note: 'Microsoft Azure' },

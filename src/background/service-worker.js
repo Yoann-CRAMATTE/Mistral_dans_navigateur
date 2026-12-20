@@ -5,7 +5,7 @@
  */
 
 import { sendLocal, resetLocal } from './local-engine.js';
-import { runBrowserTask } from './browser-agent.js';
+import { runBrowserTask, configureLiveTools } from './browser-agent.js';
 import {
   createWorkflow,
   isWorkflowApproved,
@@ -14,8 +14,17 @@ import {
   validateWorkflowRun,
   matchWorkflowShortcut,
 } from '../shared/workflows.js';
-import { isHighRiskAction, validateActionAgainstRequest } from '../shared/prompt-guard.js';
-import { getAdminPolicies, isUrlAllowedByPolicies } from '../shared/admin-policies.js';
+import { isHighRiskAction, classifyActionTarget } from '../shared/action-policy.js';
+import { getAdminPolicies } from '../shared/admin-policies.js';
+import { SENSITIVE_SITES } from '../shared/sensitive-sites.js';
+import {
+  getSiteAccessDecision,
+  listSitePermissions,
+  setSitePermission,
+  removeSitePermission,
+  clearSitePermissions,
+} from '../shared/site-access.js';
+import { createPermissionBroker } from '../shared/permission-broker.js';
 import {
   createSchedule,
   alarmName,
@@ -42,186 +51,8 @@ const MAX_SELECTION_LENGTH = 2000;
 const MAX_ACTIONS_PER_BATCH = 10;
 
 // ============================================
-// Sites sensibles (F4)
-// ============================================
-
-const SENSITIVE_SITES = [
-  // Banques
-  'bnpparibas',
-  'societegenerale',
-  'credit-agricole',
-  'lcl',
-  'bforbank',
-  'hellobank',
-  'fortuneo',
-  'boursorama',
-  'monabanq',
-  'ca-cib',
-  'creditmutuel',
-  'cic',
-  'hsbc',
-  'barclays',
-  'ing',
-  'revolut',
-  'n26',
-  'paypal',
-  'stripe',
-  'squareup',
-  
-  // Webmails
-  'gmail',
-  'googlemail',
-  'outlook',
-  'hotmail',
-  'live',
-  'msn',
-  'yahoo',
-  'ymail',
-  'protonmail',
-  'proton.me',
-  'icloud',
-  'me.com',
-  'mail.',
-  'zoho',
-  'aol',
-  'fastmail',
-  'tutanota',
-  'gmx',
-  'web.de',
-  
-  // Hébergeurs de code
-  'github',
-  'gitlab',
-  'bitbucket',
-  'azure',
-  'amazonaws',
-  'google.cloud',
-  'heroku',
-  'vercel',
-  'netlify',
-  'digitalocean',
-  'linode',
-  'vultr',
-  'githubusercontent',
-  'gitlab.io',
-  'sourceforge',
-  'codeberg',
-  'gitea',
-  
-  // Gouvernement Français
-  'adp',
-  'ameli',
-  'kRYS',
-  'impots.gouv',
-  'dgfip',
-  'service-public',
-  'pole-emploi',
-  'caf',
-  'msa',
-  'ars',
-  'sante.fr',
-  'interieur.gouv',
-  'education.gouv',
-  'ecologie.gouv',
-  'economie.gouv',
-  'justice.gouv',
-  'defense.gouv',
-  'diplomatie.gouv',
-  'legifrance',
-  'data.gouv',
-  
-  // Santé
-  'doctolib',
-  'mondocteur',
-  'qare',
-  'medecindirect',
-  'parlons-sante',
-  'healthvine',
-  
-  // Réseaux sociaux
-  'facebook',
-  'fb',
-  'instagram',
-  'twitter',
-  'x.com',
-  'linkedin',
-  'tiktok',
-  'snapchat',
-  'pinterest',
-  'reddit',
-  'tumblr',
-  'mastodon',
-  'threads',
-  'bluesky',
-  'discord',
-  'slack',
-  'whatsapp',
-  'telegram',
-  'signal',
-  
-  // Gestionnaires de mots de passe
-  '1password',
-  'lastpass',
-  'bitwarden',
-  'keepass',
-  'dashlane',
-  'nordpass',
-  'kaspersky',
-  'norton',
-  'mcafee',
-  'avast',
-  'avg',
-  'malwarebytes',
-  
-  // Autres services sensibles
-  'stripe',
-  'adyen',
-  'worldpay',
-  '2checkout',
-  'authorize.net',
-  'braintree',
-  'skrill',
-  'klarna',
-  'afterpay',
-  'payoneer',
-  'ovh',
-  'ovhcloud',
-  'scaleway',
-  'gandi',
-  'namecheap',
-  'godaddy',
-  'cloudflare',
-  'fastly',
-  'akamai',
-  '1and1'
-];
-
-// ============================================
 // Utilitaires
 // ============================================
-
-/**
- * Vérifie si une URL est sensible
- */
-function isSensitiveUrl(url) {
-  try {
-    const parsed = new URL(url);
-    const hostname = parsed.hostname.toLowerCase();
-    
-    // Vérifier contre la liste des sites sensibles
-    for (const pattern of SENSITIVE_SITES) {
-      if (hostname.includes(pattern)) {
-        return true;
-      }
-    }
-    
-    // URL malformée ou inconnue -> fail-closed (S5)
-    return true;
-  } catch (e) {
-    // URL invalide -> traitée comme sensible (S5)
-    return true;
-  }
-}
 
 /**
  * Récupère les réglages de l'extension
@@ -270,6 +101,12 @@ async function validateApiKey(apiKey) {
 
 let chatPort = null;
 let conversationHistory = [];
+const permissionBroker = createPermissionBroker({ timeoutMs: 60000 });
+
+function requestUserPermission(request) {
+  if (!chatPort) return Promise.resolve({ approved: false, reason: 'disconnect' });
+  return permissionBroker.request(chatPort, request);
+}
 
 /**
  * Envoie un message à l'API Mistral avec streaming SSE
@@ -496,10 +333,24 @@ async function executeActionBatch(tabId, actions) {
   if (!validateActionBatch(actions)) {
     throw new Error('Invalid action batch');
   }
-  
-  // Exécuter chaque action
+
+  const tab = await chrome.tabs.get(tabId);
+  if (await isSensitiveWithPolicies(tab.url)) {
+    throw new Error('Site non autorisé - exécution désactivée');
+  }
+
+  // Exécute chaque action après les mêmes contrôles que le chat et les workflows.
   const results = [];
   for (const action of actions) {
+    if (action.type === 'navigate' && (await isSensitiveWithPolicies(action.url))) {
+      results.push({ success: false, error: 'Navigation vers un site non autorisé bloquée' });
+      continue;
+    }
+    const access = await authorizeWorkflowStep(action, tab);
+    if (!access.allowed) {
+      results.push({ success: false, error: access.error });
+      break;
+    }
     const result = await executeAction(tabId, action);
     results.push(result);
   }
@@ -705,6 +556,7 @@ async function clearAllMemory() {
     'schedules',
     'scheduleJournal'
   ]);
+  await clearSitePermissions();
   conversationHistory = [];
   recordingDraft = null;
   workflowStop = false;
@@ -726,9 +578,9 @@ async function fillFormFields(tabId, profile, options = {}) {
     return { success: false, reason: 'consent_refused' };
   }
   
-  // Vérifier si c'est un site sensible
-  if (isSensitiveUrl(tab.url)) {
-    throw new Error('Site sensible - remplissage désactivé');
+  // Vérifier si le site est autorisé (règles utilisateur et admin incluses)
+  if (await isSensitiveWithPolicies(tab.url)) {
+    throw new Error('Site non autorisé - remplissage désactivé');
   }
   
   // Si confirmation requise et pas de consentement automatique
@@ -934,7 +786,7 @@ async function deleteConversation(id) {
 }
 
 // ============================================
-// Workflows (F11) et approbation (S7 amendée, S14)
+// Workflows (F11) et approbation (S7 révisée, S14)
 // ============================================
 
 let recordingDraft = null; // { steps: [] } pendant un enregistrement
@@ -950,13 +802,13 @@ async function saveWorkflows(workflows) {
 }
 
 /**
- * Vérifie une URL contre la liste sensible ET les stratégies admin (F13).
- * Fail-closed : URL invalide ou hors allowlist admin = sensible.
+ * Une URL est indisponible tant qu’elle n’est pas explicitement autorisée :
+ * sites ordinaires et règles utilisateur « allow » passent, les demandes
+ * « ask » et les blocages admin/utilisateur restent fermés pour ce chemin.
  */
 async function isSensitiveWithPolicies(url) {
-  if (isSensitiveUrl(url)) return true;
-  const policies = await getAdminPolicies();
-  return !isUrlAllowedByPolicies(url, policies);
+  const decision = await getSiteAccessDecision(url);
+  return decision.state !== 'allow';
 }
 
 /**
@@ -1034,13 +886,39 @@ function executeWorkflowStep(action) {
   return { success: true };
 }
 
+async function authorizeWorkflowStep(step, tab) {
+  const risk = classifyActionTarget(step.type, step);
+  if (!['checkout', 'engaging', 'sensitive'].includes(risk)) return { allowed: true };
+  if (risk === 'sensitive') {
+    return { allowed: false, error: 'Donnée sensible : saisie automatique interdite, même avec approbation.' };
+  }
+
+  const reason = risk === 'checkout'
+    ? 'Cette étape finalise une commande ou un paiement : confirmation séparée requise.'
+    : 'Cette étape est engageante ou irréversible : confirmation séparée requise.';
+  const response = await requestUserPermission({
+    kind: 'action',
+    tool: step.type,
+    risk,
+    reason,
+    summary: String(step.selector || step.url || step.key || step.type).slice(0, 160),
+    url: tab.url || '',
+  });
+  if (response?.approved) return { allowed: true };
+  return {
+    allowed: false,
+    error: response?.reason === 'disconnect'
+      ? 'Confirmation utilisateur indisponible : étape non exécutée (fail-closed).'
+      : 'Action non exécutée : confirmation refusée.',
+  };
+}
+
 /**
- * Exécute un workflow approuvé (S7 amendée) : pas de re-confirmation étape par
- * étape, mais validation S6 rejouée, sites sensibles vérifiés (S5/F13), arrêt
- * possible à tout moment. Les étapes à haut risque (achat, paiement,
- * suppression, envoi) exigent confirmHighRisk à CHAQUE exécution (S7).
+ * Exécute un workflow approuvé (S7 révisée) : validation S6 rejouée, sites
+ * autorisés vérifiés, bouton d'arrêt permanent. Les étapes engageantes redemandent
+ * une confirmation à CHAQUE exécution et à CHAQUE action concernée.
  */
-async function runWorkflow({ id, name, tabId, confirmHighRisk = false }) {
+async function runWorkflow({ id, name, tabId }) {
   const workflows = await getWorkflows();
   const workflow = id
     ? workflows.find((w) => w.id === id)
@@ -1053,15 +931,6 @@ async function runWorkflow({ id, name, tabId, confirmHighRisk = false }) {
   const stepCheck = validateWorkflowSteps(workflow.steps);
   if (!stepCheck.valid) return { success: false, error: stepCheck.reason };
 
-  // S7 : haut risque = confirmation explicite à chaque exécution, même approuvé
-  if (!confirmHighRisk && workflow.steps.some((s) => isHighRiskAction(s))) {
-    return {
-      success: false,
-      requireHighRiskConfirm: true,
-      error: 'Ce workflow contient une action à haut risque (achat, paiement, suppression, envoi) : confirmez son exécution dans les options (S7).',
-    };
-  }
-
   const tab = await chrome.tabs.get(tabId);
   if (await isSensitiveWithPolicies(tab.url)) return { success: false, error: 'Site sensible - exécution désactivée' };
 
@@ -1072,6 +941,11 @@ async function runWorkflow({ id, name, tabId, confirmHighRisk = false }) {
     if (step.type === 'navigate' && (await isSensitiveWithPolicies(step.url))) {
       results.push({ step: index + 1, success: false, error: 'Navigation vers un site sensible bloquée (S5/F13)' });
       continue;
+    }
+    const actionAccess = await authorizeWorkflowStep(step, tab);
+    if (!actionAccess.allowed) {
+      results.push({ step: index + 1, success: false, error: actionAccess.error });
+      return { success: false, error: actionAccess.error, results };
     }
     try {
       await chrome.scripting.executeScript({ target: { tabId }, func: executeWorkflowStep, args: [step] });
@@ -1127,7 +1001,7 @@ async function runScheduledWorkflow(scheduleId, tabId = null) {
     if (!targetTabId) {
       status = 'error'; error = 'Aucun onglet actif : le navigateur doit être ouvert (NF7)';
     } else {
-      result = await runWorkflow({ id: workflow.id, tabId: targetTabId, confirmHighRisk: false });
+      result = await runWorkflow({ id: workflow.id, tabId: targetTabId });
       if (!result.success) { status = 'error'; error = result.error; }
     }
   }
@@ -1354,10 +1228,11 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
           break;
           
         // Autres
-        case 'IS_SENSITIVE_URL':
-          const isSensitive = await isSensitiveWithPolicies(request.url);
-          sendResponse({ success: true, sensitive: isSensitive });
+        case 'IS_SENSITIVE_URL': {
+          const decision = await getSiteAccessDecision(request.url);
+          sendResponse({ success: true, sensitive: decision.state !== 'allow', access: decision.state, decision });
           break;
+        }
           
         case 'LIST_CONVERSATIONS':
           sendResponse({ success: true, conversations: await getConversations() });
@@ -1377,7 +1252,27 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
           sendResponse({ success: true, sites: SENSITIVE_SITES });
           break;
 
-        // F11 : Workflows (S7 amendée)
+        // Accès par site : panneau Options et autorisations persistantes
+        case 'SITE_ACCESS_LIST':
+          sendResponse({ success: true, permissions: await listSitePermissions() });
+          break;
+
+        case 'SITE_ACCESS_SET':
+          await setSitePermission(request.hostname, request.decision, request.scope);
+          sendResponse({ success: true, permissions: await listSitePermissions() });
+          break;
+
+        case 'SITE_ACCESS_REMOVE':
+          await removeSitePermission(request.hostname);
+          sendResponse({ success: true, permissions: await listSitePermissions() });
+          break;
+
+        case 'SITE_ACCESS_CLEAR':
+          await clearSitePermissions();
+          sendResponse({ success: true, permissions: [] });
+          break;
+
+        // F11 : Workflows (S7 révisée)
         case 'WORKFLOW_LIST': {
           const list = await getWorkflows();
           sendResponse({ success: true, workflows: list.map((w) => ({ ...w, approved: isWorkflowApproved(w) })) });
@@ -1415,7 +1310,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             id: request.id,
             name: request.name,
             tabId,
-            confirmHighRisk: Boolean(request.confirmHighRisk),
           });
           sendResponse(result);
           break;
@@ -1558,11 +1452,16 @@ chrome.runtime.onConnect.addListener((port) => {
           case 'INIT':
             port.postMessage({ type: 'READY' });
             break;
+
+          case 'PERMISSION_RESPONSE':
+            permissionBroker.resolve(message);
+            break;
             
           case 'MESSAGE': {
             // Moteur local (prototype) : pas de clé API, la réponse vient de Vibe via l'hôte natif
             const { engine } = await chrome.storage.local.get('engine');
             if (engine === 'local') {
+              configureLiveTools({ requestPermission: requestUserPermission, originalTask: message.content });
               sendLocal(message.content, {
                 onChunk: (chunk) => port.postMessage({ type: 'CHUNK', chunk }),
                 onDone: (full) => port.postMessage({ type: 'COMPLETE', response: full }),
@@ -1587,6 +1486,7 @@ chrome.runtime.onConnect.addListener((port) => {
               allowTools: message.mode !== 'question',
               emit: (text) => port.postMessage({ type: 'CHUNK', chunk: text + '\n' }),
               shouldStop: () => agentStop,
+              requestPermission: requestUserPermission,
               // F11 : enregistrement des actions rejouables pendant un workflow
               onRecord: (step) => { if (recordingDraft && step) recordingDraft.steps.push(step); },
             })
@@ -1611,6 +1511,7 @@ chrome.runtime.onConnect.addListener((port) => {
     });
     
     port.onDisconnect.addListener(() => {
+      permissionBroker.disconnect(port);
       chatPort = null;
       conversationHistory = [];
     });

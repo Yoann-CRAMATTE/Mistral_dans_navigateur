@@ -13,8 +13,7 @@ let currentSettings = {
   maxTokens: 4096,
   streamingEnabled: true,
   additionalBlockedSites: [],
-  autoConsent: false,
-  allowSensitiveActions: false
+  autoConsent: false
 };
 
 let currentProfile = {
@@ -28,8 +27,6 @@ let currentProfile = {
 let templates = [];
 let selectedFile = null;
 let workflows = [];
-// Importé dynamiquement dans init() (script classique, pas un module)
-let isHighRiskAction = () => false;
 let schedules = [];
 let scheduleJournal = [];
 
@@ -75,7 +72,6 @@ const elements = {
   
   // Security
   autoConsent: document.getElementById('autoConsent'),
-  allowSensitiveActions: document.getElementById('allowSensitiveActions'),
   clearAllDataBtn: document.getElementById('clearAllDataBtn'),
   
   // Global
@@ -119,12 +115,6 @@ async function loadAbout() {
 }
 
 async function init() {
-  // Screening S13 réutilisé pour la confirmation des workflows à haut risque
-  try {
-    const guard = await import('../../shared/prompt-guard.js');
-    isHighRiskAction = guard.isHighRiskAction;
-  } catch { /* repli : pas de détection de haut risque */ }
-
   // Charger les réglages
   await loadSettings();
   loadAbout().catch(() => { /* la rubrique reste vide si le fichier manque */ });
@@ -181,8 +171,7 @@ async function loadSettings() {
     maxTokens: response.settings.maxTokens || 4096,
     streamingEnabled: response.settings.streamingEnabled !== false,
     additionalBlockedSites: response.settings.additionalBlockedSites || [],
-    autoConsent: response.settings.autoConsent || false,
-    allowSensitiveActions: response.settings.allowSensitiveActions || false
+    autoConsent: response.settings.autoConsent || false
   };
   
   updateSettingsUI();
@@ -233,7 +222,6 @@ function updateSettingsUI() {
   elements.maxTokens.value = currentSettings.maxTokens;
   elements.streamingEnabled.checked = currentSettings.streamingEnabled;
   elements.autoConsent.checked = currentSettings.autoConsent;
-  elements.allowSensitiveActions.checked = currentSettings.allowSensitiveActions;
 }
 
 function updateProfileUI() {
@@ -317,7 +305,7 @@ function renderBlockedSites() {
 }
 
 // ============================================
-// Workflows (F11, S7 amendée)
+// Workflows (F11, S7 révisée)
 // ============================================
 
 async function loadWorkflows() {
@@ -365,24 +353,17 @@ function renderWorkflows() {
 async function approveWorkflowById(id) {
   await chrome.runtime.sendMessage({ type: 'WORKFLOW_APPROVE', id });
   await loadWorkflows();
-  showConnectionStatus('Workflow approuvé : il peut s\'exécuter sans confirmation à chaque étape (screening S13 actif).', 'success');
+  showConnectionStatus('Workflow approuvé. Les actions engageantes demanderont une confirmation au moment de leur exécution.', 'success');
 }
 
 async function runWorkflowById(id) {
   const wf = workflows.find((w) => w.id === id);
   if (!wf) return;
-  // S7 : les workflows à haut risque exigent une confirmation explicite à chaque exécution
-  let confirmHighRisk = false;
-  if (wf.steps.some((s) => isHighRiskAction(s))) {
-    confirmHighRisk = confirm(`Le workflow « ${wf.name} » contient une action à haut risque (achat, paiement, suppression ou envoi).\n\nConfirmez-vous son exécution explicite ?`);
-    if (!confirmHighRisk) return;
-  }
   const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
   const response = await chrome.runtime.sendMessage({
     type: 'WORKFLOW_RUN',
     id,
     tabId: tabs[0]?.id,
-    confirmHighRisk,
   });
   if (response?.success) {
     const results = response.results || [];
@@ -809,11 +790,6 @@ function setupSecurity() {
     currentSettings.autoConsent = elements.autoConsent.checked;
   });
 
-  // Allow sensitive actions
-  elements.allowSensitiveActions.addEventListener('change', () => {
-    currentSettings.allowSensitiveActions = elements.allowSensitiveActions.checked;
-  });
-  
   // Clear all data
   elements.clearAllDataBtn.addEventListener('click', () => {
     if (confirm('Voulez-vous EFFACER TOUTES LES DONNÉES ? Cette action est IRRÉVERSIBLE et supprimera :\n\n- Votre clé API\n- Votre profil\n- Vos modèles\n- Vos sites bloqués additionnels\n- Vos préférences')) {
@@ -826,6 +802,7 @@ async function clearAllData() {
   try {
     // Effacer toutes les données
     await chrome.storage.local.clear();
+    await chrome.runtime.sendMessage({ type: 'SITE_ACCESS_CLEAR' });
     
     // Effacer les modèles (IndexedDB)
     // Le service worker gère ça
@@ -838,8 +815,7 @@ async function clearAllData() {
       maxTokens: 4096,
       streamingEnabled: true,
       additionalBlockedSites: [],
-      autoConsent: false,
-      allowSensitiveActions: false
+      autoConsent: false
     };
     
     currentProfile = {
@@ -882,7 +858,6 @@ function setupGlobalSave() {
     currentSettings.maxTokens = Math.max(1, Math.min(32768, parseInt(elements.maxTokens.value) || 4096));
     currentSettings.streamingEnabled = elements.streamingEnabled.checked;
     currentSettings.autoConsent = elements.autoConsent.checked;
-    currentSettings.allowSensitiveActions = elements.allowSensitiveActions.checked;
 
     chrome.storage.local.set({
       apiKey: currentSettings.apiKey,
@@ -890,7 +865,6 @@ function setupGlobalSave() {
       maxTokens: currentSettings.maxTokens,
       streamingEnabled: currentSettings.streamingEnabled,
       autoConsent: currentSettings.autoConsent,
-      allowSensitiveActions: currentSettings.allowSensitiveActions,
       additionalBlockedSites: currentSettings.additionalBlockedSites,
       theme: elements.theme.value,
       engine: document.getElementById('engine').value

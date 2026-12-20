@@ -15,6 +15,7 @@ let currentContext = null;
 let currentConversationId = null;
 // Documents de contexte joints aux messages : { name, text }
 let contextDocs = [];
+let currentPermissionId = null;
 const MAX_DOC_CHARS = 20000;
 
 function renderContextChips() {
@@ -200,6 +201,14 @@ const elements = {
   historyPanel: document.getElementById('historyPanel'),
   historyList: document.getElementById('historyList'),
   historyEmpty: document.getElementById('historyEmpty'),
+  permissionCard: document.getElementById('permissionCard'),
+  permissionTitle: document.getElementById('permissionTitle'),
+  permissionReason: document.getElementById('permissionReason'),
+  permissionTarget: document.getElementById('permissionTarget'),
+  permissionDeny: document.getElementById('permissionDeny'),
+  permissionOnce: document.getElementById('permissionOnce'),
+  permissionAlways: document.getElementById('permissionAlways'),
+  permissionNote: document.getElementById('permissionNote'),
 };
 
 // ============================================
@@ -240,6 +249,8 @@ function connectToChatPort() {
   
   chatPort.onDisconnect.addListener(() => {
     chatPort = null;
+    currentPermissionId = null;
+    elements.permissionCard.hidden = true;
     isWaitingForResponse = false;
     updateLoadingIndicator(false);
   });
@@ -251,6 +262,10 @@ function connectToChatPort() {
 
 function handleChatMessage(message) {
   switch (message.type) {
+    case 'PERMISSION_REQUEST':
+      showPermissionRequest(message.id, message.request || {});
+      break;
+
     case 'READY':
       console.log('Chat port ready');
       break;
@@ -260,6 +275,7 @@ function handleChatMessage(message) {
       break;
       
     case 'COMPLETE':
+      hidePermissionCard();
       isWaitingForResponse = false;
       updateLoadingIndicator(false);
       enableInput(true);
@@ -275,6 +291,7 @@ function handleChatMessage(message) {
       break;
       
     case 'ERROR':
+      hidePermissionCard();
       isWaitingForResponse = false;
       updateLoadingIndicator(false);
       enableInput(true);
@@ -286,6 +303,47 @@ function handleChatMessage(message) {
       }
       break;
   }
+}
+
+// ============================================
+// Arbitrage utilisateur (site, contenu ou action engageante)
+// ============================================
+
+function showPermissionRequest(id, request) {
+  if (currentPermissionId !== null) respondToPermission(false);
+  currentPermissionId = id;
+  const isSite = request.kind === 'site';
+  const isAction = request.kind === 'action';
+
+  elements.permissionTitle.textContent = isSite
+    ? 'Accès à un site requis'
+    : isAction ? 'Confirmation de cette action requise' : 'Contenu à vérifier';
+  elements.permissionReason.textContent = request.reason || 'Ton autorisation est requise pour continuer.';
+  elements.permissionTarget.textContent = isSite
+    ? request.hostname || request.url || ''
+    : request.summary || request.url || request.tool || '';
+  elements.permissionOnce.textContent = isSite ? 'Autoriser une fois' : 'Confirmer cette action';
+  elements.permissionAlways.hidden = !isSite;
+  elements.permissionNote.textContent = isSite
+    ? 'La règle s’applique au hostname exact. « Une fois » expire avec la session du navigateur.'
+    : 'Cette approbation vaut uniquement pour cette action ; elle ne sera pas mémorisée.';
+  elements.permissionCard.hidden = false;
+}
+
+function hidePermissionCard() {
+  currentPermissionId = null;
+  elements.permissionCard.hidden = true;
+}
+
+function respondToPermission(approved, scope = 'once') {
+  if (currentPermissionId === null || !chatPort) return;
+  chatPort.postMessage({
+    type: 'PERMISSION_RESPONSE',
+    id: currentPermissionId,
+    approved,
+    scope,
+  });
+  hidePermissionCard();
 }
 
 // ============================================
@@ -889,6 +947,11 @@ function resizeInput() {
 // ============================================
 
 function setupEventListeners() {
+  // Arbitrage utilisateur : aucune approbation d'action n'est persistante
+  elements.permissionDeny.addEventListener('click', () => respondToPermission(false));
+  elements.permissionOnce.addEventListener('click', () => respondToPermission(true, 'once'));
+  elements.permissionAlways.addEventListener('click', () => respondToPermission(true, 'always'));
+
   // Envoyer avec le bouton
   elements.sendBtn.addEventListener('click', sendMessage);
   

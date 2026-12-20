@@ -1,5 +1,5 @@
 /**
- * Tests unitaires pour les workflows (F11) et l'approbation (S7 amendée, S14)
+ * Tests unitaires pour les workflows (F11) et l'approbation (S7 révisée, S14)
  */
 
 import { describe, it } from 'node:test';
@@ -38,6 +38,7 @@ describe('Workflows - empreinte et validation (S6)', () => {
 
   it('accepte un workflow valide avec les formes étendues', () => {
     assert.deepStrictEqual(validateWorkflowSteps(validSteps()), { valid: true, reason: '' });
+    assert.strictEqual(validateWorkflowSteps([{ type: 'press_key', key: 'Enter', risk: 'checkout' }]).valid, true);
   });
 
   it('rejette les workflows invalides', () => {
@@ -49,6 +50,7 @@ describe('Workflows - empreinte et validation (S6)', () => {
     assert.strictEqual(validateWorkflowSteps([{ type: 'click' }]).valid, false);
     assert.strictEqual(validateWorkflowSteps([{ type: 'fill' }]).valid, false);
     assert.strictEqual(validateWorkflowSteps([{ type: 'press_key', key: 'F12' }]).valid, false);
+    assert.strictEqual(validateWorkflowSteps([{ type: 'press_key', key: 'Enter', risk: 'inconnu' }]).valid, false);
     assert.strictEqual(validateWorkflowSteps([{ type: 'click', selector: 'x'.repeat(501) }]).valid, false);
     assert.strictEqual(validateWorkflowSteps(Array.from({ length: 51 }, () => ({ type: 'scroll', value: 1 }))).valid, false);
   });
@@ -58,7 +60,7 @@ describe('Workflows - empreinte et validation (S6)', () => {
   });
 });
 
-describe('Workflows - approbation (S7 amendée)', () => {
+describe('Workflows - approbation (S7 révisée)', () => {
   it('un workflow créé est non approuvé', () => {
     const wf = createWorkflow({ name: 'Test', steps: validSteps(), now: 1000 });
     assert.strictEqual(wf.approvedFingerprint, null);

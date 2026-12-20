@@ -1,5 +1,5 @@
 /**
- * Vibe Browser - Workflows (F11) et modèle d'approbation (S7 amendée, S14)
+ * Vibe Browser - Workflows (F11) et modèle d'approbation (S7 révisée, S14)
  *
  * Logique pure, testable sous Node : le service worker y branche chrome.storage.
  *
@@ -10,10 +10,10 @@
  *   { type: 'scroll', value }                          'bottom' | 'top' | distance en pixels
  *   { type: 'press_key', key }                         Enter, Tab, Escape, Backspace, ArrowDown, ArrowUp
  *
- * S7 amendée : un workflow approuvé à la création s'exécute sans re-confirmation
- * étape par étape. Toute modification change l'empreinte et invalide l'approbation.
- * Les étapes à haut risque (achat, paiement, suppression, envoi) exigent une
- * confirmation explicite à chaque exécution, même dans un workflow approuvé.
+ * S7 révisée : les actions ordinaires d'un workflow approuvé sont rejouées sans
+ * confirmation étape par étape. Toute modification change l'empreinte et invalide
+ * l'approbation. Les étapes engageantes (commande, paiement, suppression, envoi)
+ * exigent une confirmation séparée à chaque action et à chaque exécution.
  */
 
 // Types de touches rejouables (alignés sur les outils du browser-agent).
@@ -61,6 +61,9 @@ export function validateWorkflowSteps(steps) {
   for (const [i, step] of steps.entries()) {
     const label = `Étape ${i + 1}`;
     if (!step || !STEP_TYPES.includes(step.type)) return { valid: false, reason: `${label} : type inconnu` };
+    if (step.risk !== undefined && !['low', 'cart', 'checkout', 'engaging', 'sensitive'].includes(step.risk)) {
+      return { valid: false, reason: `${label} : niveau de risque inconnu` };
+    }
     if (step.selector && String(step.selector).length > MAX_SELECTOR_LENGTH) return { valid: false, reason: `${label} : sélecteur trop long` };
     if (step.value && String(step.value).length > MAX_VALUE_LENGTH) return { valid: false, reason: `${label} : valeur trop longue` };
     if (step.type === 'navigate') {
@@ -94,7 +97,7 @@ export function createWorkflow({ id, name, steps, readOnly = false, now = Date.n
 }
 
 /**
- * S7 amendée : le workflow est-il approuvé dans sa version courante ?
+ * S7 révisée : le workflow est-il approuvé dans sa version courante ?
  * @param {object} workflow
  * @returns {boolean}
  */
@@ -124,7 +127,7 @@ export function updateWorkflowSteps(workflow, steps, now = Date.now()) {
 }
 
 /**
- * Conditions d'exécution d'un workflow (S7 amendée, S14, F13).
+ * Conditions d'exécution d'un workflow (S7 révisée, S14, F13).
  * @param {object} workflow
  * @param {{adminLockAuto?: boolean}} options
  * @returns {{allowed: boolean, reason: string}}

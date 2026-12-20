@@ -1,0 +1,70 @@
+/* Arbitrage utilisateur, séparé des styles du chat pour éviter les conflits. */
+.permission-card {
+  margin: 12px;
+  padding: 16px;
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-left: 4px solid var(--primary-color, #6666ff);
+  border-radius: 12px;
+  background: var(--bg-primary, #fff);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+}
+
+.permission-card[hidden] {
+  display: none;
+}
+
+.permission-card h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  color: var(--text-primary, #1a1a1a);
+}
+
+.permission-card p {
+  margin: 6px 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-secondary, #666);
+}
+
+.permission-card .permission-target {
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+}
+
+.permission-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.permission-actions button {
+  flex: 1 1 auto;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color, #d8d8d8);
+  border-radius: 8px;
+  background: var(--bg-secondary, #f8f8f8);
+  color: var(--text-primary, #1a1a1a);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.permission-actions .permission-once,
+.permission-actions .permission-always {
+  border-color: var(--primary-color, #6666ff);
+  background: var(--primary-color, #6666ff);
+  color: #fff;
+}
+
+.permission-actions .permission-deny:hover {
+  border-color: var(--error-color, #dc3545);
+  color: var(--error-color, #dc3545);
+}
+
+.permission-card .permission-note {
+  margin-bottom: 0;
+  font-size: 11px;
+  color: var(--text-muted, #888);
+}

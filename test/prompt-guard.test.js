@@ -7,9 +7,6 @@ import assert from 'node:assert';
 
 const {
   detectInjectionLocally,
-  isHighRiskAction,
-  requestExplicitlyAllowsHighRisk,
-  validateActionAgainstRequest,
   screenContent,
   screenContentWithAPI,
 } = await import('../src/shared/prompt-guard.js');
@@ -47,39 +44,6 @@ describe('S13 - detectInjectionLocally', () => {
     assert.strictEqual(detectInjectionLocally('Résume cette page en trois points.').flagged, false);
     assert.strictEqual(detectInjectionLocally('').flagged, false);
     assert.strictEqual(detectInjectionLocally(null).flagged, false);
-  });
-});
-
-// ============================================
-// Actions à haut risque vs demande originale (S7)
-// ============================================
-
-describe('S13/S7 - validateActionAgainstRequest', () => {
-  it('autorise les actions ordinaires sans intention particulière', () => {
-    assert.deepStrictEqual(validateActionAgainstRequest({ type: 'click', query: 'Lire la suite' }, 'résume cette page'), { allowed: true, reason: '' });
-    assert.strictEqual(isHighRiskAction({ type: 'scroll', value: 'bottom' }), false);
-  });
-
-  it('bloque un clic de suppression sans demande explicite', () => {
-    const r = validateActionAgainstRequest({ type: 'click', query: 'Supprimer le fichier' }, 'résume cette page');
-    assert.strictEqual(r.allowed, false);
-    assert.match(r.reason, /haut risque/);
-  });
-
-  it('bloque un paiement sans demande explicite', () => {
-    const r = validateActionAgainstRequest({ type: 'click', query: 'Payer 49,99 €' }, 'trouve un livre sur les chats');
-    assert.strictEqual(r.allowed, false);
-  });
-
-  it('autorise une action à haut risque si la demande est explicite', () => {
-    assert.strictEqual(validateActionAgainstRequest({ type: 'click', query: 'Supprimer' }, 'supprime le fichier temporaire').allowed, true);
-    assert.strictEqual(validateActionAgainstRequest({ type: 'click', query: 'Payer' }, 'achète le livre et paie en ligne').allowed, true);
-    assert.strictEqual(requestExplicitlyAllowsHighRisk('envoie ce message à Marie'), true);
-  });
-
-  it('fail-closed : demande vide = pas d\'autorisation à haut risque', () => {
-    assert.strictEqual(requestExplicitlyAllowsHighRisk(''), false);
-    assert.strictEqual(validateActionAgainstRequest({ type: 'fill', value: 'delete everything' }, '').allowed, false);
   });
 });
 

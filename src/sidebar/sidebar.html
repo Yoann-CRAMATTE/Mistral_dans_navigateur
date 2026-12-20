@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Vibe Browser - Chat</title>
   <link rel="stylesheet" href="sidebar.css">
+  <link rel="stylesheet" href="permission.css">
 </head>
 <body>
   <div class="sidebar-container">
@@ -69,6 +70,19 @@
           <p>Je suis Vibe, votre assistant Mistral intégré au navigateur.</p>
         </div>
       </div>
+
+      <!-- Arbitrage utilisateur : accès à un site ou action engageante -->
+      <section class="permission-card" id="permissionCard" hidden aria-live="assertive" aria-labelledby="permissionTitle">
+        <h2 id="permissionTitle">Autorisation requise</h2>
+        <p id="permissionReason"></p>
+        <p class="permission-target" id="permissionTarget"></p>
+        <div class="permission-actions">
+          <button type="button" class="permission-deny" id="permissionDeny">Refuser</button>
+          <button type="button" class="permission-once" id="permissionOnce">Autoriser une fois</button>
+          <button type="button" class="permission-always" id="permissionAlways">Toujours autoriser</button>
+        </div>
+        <p class="permission-note" id="permissionNote"></p>
+      </section>
 
       <!-- Saisie de la clé API (affichée tant qu'aucune clé n'est enregistrée) -->
       <form class="api-key-setup" id="apiKeySetup" hidden>

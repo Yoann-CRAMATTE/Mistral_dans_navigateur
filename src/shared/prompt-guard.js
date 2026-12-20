@@ -49,50 +49,6 @@ export function detectInjectionLocally(text) {
   return { flagged: matches.length > 0, matches };
 }
 
-// Actions à haut risque : achats, paiements, suppressions, envois (S7).
-const HIGH_RISK_PATTERN = /\b(paye\w*|payer|payment\w*|checkout|achet\w*|achèt\w*|buy\w*|purchase\w*|order\w*|command\w*|supprim\w*|delete\w*|remove\w*|efface\w*|erase\w*|envoy\w*|send\w*|transfer\w*|virement\w*)\b/i;
-
-// Intention explicite dans la demande originale (volontairement plus permissif).
-const EXPLICIT_INTENT_PATTERN = /(achè|achet|paye|payer|payment|règl|regl|command|supprim|efface|envoi|envoy|transf|virement|buy|purchase|order|delete|remove|send|transfer)/i;
-
-/**
- * Une action est à haut risque si ses paramètres contiennent un mot-clé
- * d'achat, paiement, suppression ou envoi.
- * @param {object} action
- * @returns {boolean}
- */
-export function isHighRiskAction(action) {
-  return HIGH_RISK_PATTERN.test(JSON.stringify(action || {}));
-}
-
-/**
- * La demande originale autorise-t-elle explicitement une action à haut risque ?
- * (S7 : achats, paiements, envois, suppressions toujours à demande explicite.)
- * @param {string} originalRequest
- * @returns {boolean}
- */
-export function requestExplicitlyAllowsHighRisk(originalRequest) {
-  if (typeof originalRequest !== 'string' || !originalRequest.trim()) return false;
-  return EXPLICIT_INTENT_PATTERN.test(originalRequest);
-}
-
-/**
- * Valide qu'une action correspond à la demande originale (S13/S7).
- * Les actions de lecture et les actions ordinaires sont toujours autorisées ;
- * les actions à haut risque exigent une intention explicite dans la demande.
- * @param {object} action
- * @param {string} originalRequest
- * @returns {{allowed: boolean, reason: string}}
- */
-export function validateActionAgainstRequest(action, originalRequest) {
-  if (!isHighRiskAction(action)) return { allowed: true, reason: '' };
-  if (requestExplicitlyAllowsHighRisk(originalRequest)) return { allowed: true, reason: '' };
-  return {
-    allowed: false,
-    reason: 'action à haut risque (achat, paiement, suppression ou envoi) sans demande explicite de l\'utilisateur',
-  };
-}
-
 /**
  * Classification du contenu via l'API Mistral (endpoint de modération).
  * Fail-closed : toute erreur HTTP, réseau ou timeout renvoie flagged=true.

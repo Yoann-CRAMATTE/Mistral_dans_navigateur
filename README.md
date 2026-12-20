@@ -1,6 +1,6 @@
 # Vibe Browser - Extension Chrome/Edge avec assistant Mistral
 
-> ⚠️ **Statut** : Développement en cours - Version 1.0.0
+> **Statut** : V2.0 avec additif « navigation et permissions » implémenté — 207 tests automatisés verts ; recette manuelle Chrome/Edge à effectuer
 
 **Vibe Browser** est une extension de navigateur (Manifest V3) inspirée des fonctionnalités publiques de *Claude for Chrome*, connectée à l'**API Mistral**. Elle permet de discuter avec un modèle Mistral en streaming, de lire la page active, de faire agir l'assistant sur la page sous contrôle utilisateur, de mémoriser un profil chiffré pour pré-remplir des formulaires, et de générer des documents à partir de modèles personnels.
 
@@ -12,8 +12,8 @@
 |----|----------------|--------|
 | F1 | Panneau latéral de chat avec streaming SSE | ✅ Implémenté |
 | F2 | Contexte de page (titre, URL, texte, sélection) | ✅ Implémenté |
-| F3 | Actions sur la page (navigate, click, fill, scroll) | ✅ Implémenté |
-| F4 | Sites sensibles (blocage automatique) | ✅ Implémenté |
+| F3 | Actions sur la page, nouvel onglet et recherche web | ✅ Implémenté |
+| F4 | Accès par site : sites ordinaires autorisés, catégories sensibles avec panneau | ✅ Implémenté |
 | F5 | Popup avec état de connexion et onglet actif | ✅ Implémenté |
 | F6 | Options (clé API, modèle, max tokens, etc.) | ✅ Implémenté |
 | F7 | Compatibilité Chrome 116+ & Edge | ✅ Implémenté |
@@ -101,8 +101,10 @@
    - Le titre, l'URL, le texte et la sélection seront envoyés au modèle
 
 4. **Actions proposées** :
-   - Si l'assistant propose des actions (cliquer, remplir, etc.)
-   - **Vous devez explicitement les approuver** avant exécution (S7)
+   - Navigation, lecture et recherche : autorisées sur les sites ordinaires, sans panneau.
+   - Ajout au panier : autorisé sur demande, sans confirmation finale supplémentaire.
+   - Commande, paiement, envoi ou suppression : **une confirmation séparée est demandée au moment de l'action**, même si tu l'avais déjà mentionnée.
+   - Site sensible : une carte permet d'autoriser une fois, toujours, ou de refuser.
 
 ### Remplissage de Formulaires (F8)
 
@@ -138,14 +140,16 @@
 
 1. **Enregistrer** : dans le panneau de chat, cliquez sur ● puis faites agir l'assistant (navigation, clics par texte, saisies, touches, défilements). Recliquez sur ● pour terminer. Les clics par coordonnées ne sont pas enregistrables (non rejouables de façon fiable).
 2. **Approuver** : Options → Workflows → ✓. Toute modification du workflow invalide l'approbation (empreinte de version).
-3. **Exécuter** : tapez `/nom_du_workflow` dans le chat, ou Options → Workflows → ▶. Un workflow approuvé s'exécute sans confirmation à chaque étape, avec validation S6 rejouée et sites sensibles vérifiés.
+3. **Exécuter** : tapez `/nom_du_workflow` dans le chat, ou Options → Workflows → ▶. Les actions ordinaires sont rejouées sans confirmation étape par étape, avec validation S6 rejouée et sites autorisés vérifiés. Chaque action engageante redemande une confirmation séparée au moment de son exécution.
 4. **Planifier** : Options → Planification (quotidien, hebdo, mensuel). Navigateur ouvert requis ; journal borné (100 entrées) et notification après chaque exécution.
 
-Les workflows à haut risque (achat, paiement, suppression, envoi) demandent une **confirmation explicite à chaque exécution** et ne sont **pas planifiables** (S7/S14). Un workflow « lecture seule » rejette les étapes de modification.
+Les workflows à haut risque (commande, paiement, suppression, envoi) demandent une **confirmation séparée pour chaque action concernée et à chaque exécution** ; ils ne sont **pas planifiables** (S7/S14). Le risque constaté à l'enregistrement est conservé dans l'étape, y compris pour une touche « Enter ». Un workflow « lecture seule » rejette les étapes de modification.
 
 ### Multi-onglets (F10, V2)
 
-L'assistant peut travailler sur **5 onglets maximum par tâche** : il liste les onglets avec `list_tabs` puis cible chacun avec le paramètre `tabId`. Chaque onglet est vérifié indépendamment (sites sensibles, stratégies admin).
+L'assistant peut travailler sur **5 onglets maximum par tâche** : il liste les onglets avec `list_tabs` puis cible chacun avec le paramètre `tabId`. Il peut aussi utiliser `open_tab` pour ouvrir une adresse dans un nouvel onglet et `search_web` pour lancer une recherche Bing, Google ou DuckDuckGo, **sans lire l'onglet source**. Pour `navigate`, c'est l'URL de destination qui est évaluée : on peut donc quitter GitHub ou une banque pour aller sur Bing sans lire la page d'origine.
+
+Exemples : « depuis cet onglet GitHub, cherche “chapeau melon” sur Bing » ou « compare plusieurs fournisseurs de pneus 205 55 R16 et mets les résultats dans un tableau ».
 
 ---
 
@@ -159,21 +163,29 @@ L'assistant peut travailler sur **5 onglets maximum par tâche** : il liste les 
 | Profil | chrome.storage.local | ✅ AES-GCM | ❌ Jamais |
 | Modèles | IndexedDB | ❌ Non | ❌ Jamais |
 | Consentements | chrome.storage.local | ❌ Non | ❌ Jamais |
+| Règles d’accès « always » | chrome.storage.local (`sitePermissions`) | ❌ Non | ❌ Jamais |
+| Règles d’accès « once » | chrome.storage.session (`siteSessionPermissions`) | ❌ Non | ❌ Jamais |
 | Historique chat | Mémoire session | ❌ Non | ❌ Jamais |
 
-### 🚫 Sites Sensibles (F4, S5)
+### Accès aux sites (F4, S5)
 
-L'extension bloque automatiquement la lecture et les actions sur les sites suivants :
+La navigation, la lecture et la recherche sont **autorisées par défaut** sur les sites ordinaires : GitHub, Amazon, Bing, e-commerce, comparatifs fournisseurs et sites HTTP(S) inconnus mais valides.
+
+Les catégories suivantes demandent une **autorisation dans le panneau latéral** au lieu d'être bloquées de façon opaque :
 
 - **Banques** : BNP Paribas, Société Générale, Crédit Agricole, LCL, etc.
 - **Webmails** : Gmail, Outlook, Yahoo, ProtonMail, etc.
 - **Paiements** : PayPal, Stripe, Square, etc.
-- **Hébergement** : GitHub, GitLab, Bitbucket, AWS, Azure, Heroku, etc.
-- **Gouvernement** : Impots.gouv, Ameli, Service-Public, etc.
-- **Santé** : Doctolib, Qare, etc.
-- **Réseaux sociaux** : Facebook, Twitter/X, LinkedIn, etc.
+- **Administration et hébergement sensible** : GitLab, Bitbucket, AWS, Azure, Heroku, etc. GitHub est exclu de cette liste.
+- **Gouvernement, santé et réseaux sociaux** : selon les catégories de `sensitive-sites.js`.
 
-> 🔒 **Fail-closed** : Toute URL malformée ou inconnue est traitée comme sensible (S5)
+Dans **Options → Accès sites**, chaque règle porte sur un **hostname exact** et peut être :
+
+- `allow`, `ask` ou `block` ;
+- `once` : conservée dans `chrome.storage.session` ;
+- `always` : conservée dans `chrome.storage.local` et révocable dans le panneau.
+
+Les stratégies administrateur restent prioritaires. Une URL malformée ou un schéma non HTTP(S) reste bloqué en fail-closed ; une URL inconnue valide n'est plus bloquée par défaut.
 
 ### ⚙️ Validations de sécurité (S6)
 
@@ -182,7 +194,7 @@ Toutes les actions sont validées avant exécution :
 - Sélecteur ≤ 500 caractères
 - Valeur ≤ 5 000 caractères
 - Lot ≤ 10 actions
-- **Confirmation humaine obligatoire** avant chaque lot (S7)
+- **Politique S7** : panier distingué de la commande ; confirmation séparée au moment de chaque action engageante
 
 ### Screening anti prompt-injection (S13, V2)
 
@@ -191,7 +203,7 @@ Le contenu des pages est traité comme une **donnée, jamais comme une instructi
 - **Classification via l'API Mistral** (endpoint de modération) avant que le texte d'une page n'atteigne le modèle.
 - **Fail-closed** : en cas de doute, d'erreur ou de dépassement de délai (2,5 s), le contenu ou l'action est bloqué.
 
-Les actions à haut risque (achat, paiement, suppression, envoi) exigent **toujours** une demande explicite, y compris dans les workflows (S7 amendée) ; elles ne sont **pas planifiables** (S14).
+Les actions engageantes (commande finale, paiement, suppression, envoi) exigent **toujours une confirmation séparée au moment de l'action**, même si la demande initiale les mentionnait et y compris dans les workflows. Le libellé réel du bouton est revérifié avant le clic ; les actions à haut risque ne sont **pas planifiables** (S7/S14).
 
 ### 🔐 Chiffrement (S8)
 
@@ -229,6 +241,7 @@ vibe-browser/
     ├── sidebar/
     │   ├── sidebar.html             # Panneau latéral de chat
     │   ├── sidebar.css
+    │   ├── permission.css           # Carte d'autorisation et de confirmation
     │   └── sidebar.js
     ├── popup/
     │   ├── popup.html               # Popup de l'extension
@@ -237,13 +250,19 @@ vibe-browser/
     ├── options/
     │   ├── options.html             # Page des options
     │   ├── options.css
-    │   └── options.js
+    │   ├── options.js
+    │   ├── site-access-panel.js     # Gestion des règles par hostname
+    │   └── site-access-panel.css
     └── shared/
         ├── messages.js              # Contrats de messages
-        ├── sensitive-sites.js       # Liste des sites sensibles
+        ├── navigation.js            # URL HTTP(S) et moteurs de recherche
+        ├── site-access.js           # Accès par site et règles once/always
+        ├── action-policy.js         # Panier, commande et actions engageantes (S7)
+        ├── permission-broker.js     # Arbitrage utilisateur avec timeout/disconnect
+        ├── sensitive-sites.js       # Catégories nécessitant une autorisation
         ├── mistral-client.js        # Client API Mistral
         ├── prompt-guard.js          # Screening anti-injection (S13)
-        ├── workflows.js             # Workflows et approbation (F11, S7 amendée)
+        ├── workflows.js             # Workflows, approbation et risque par étape (F11, S7)
         ├── scheduler.js             # Tâches planifiées (F12, S14)
         ├── admin-policies.js        # Stratégies admin (F13)
         ├── admin-schema.json        # Schéma des politiques managées (F13)
@@ -270,6 +289,8 @@ npm run test:actions
 
 ### Tests implémentés
 
+État vérifié : **207 tests sur 207 passent** avec `node --test test/*.test.js`. La syntaxe de tous les JS/MJS, les JSON, les identifiants HTML, les références locales, le CSS et `git diff --check` sont également validés. Il s'agit de tests unitaires et d'intégration simulés, pas d'une mesure de couverture ni de la recette Chrome/Edge réelle.
+
 | Module | Tests | Couverture |
 |--------|-------|------------|
 | manifest.json | ✅ Validation JSON, permissions, CSP | 100% |
@@ -282,6 +303,10 @@ npm run test:actions
 | scheduler | ✅ Intervalles, alarmes, journal borné (F12, NF7) | 100% |
 | tabs | ✅ Limite de 5 onglets (F10) | 100% |
 | admin-policies | ✅ Allowlist/blocklist, priorité admin, fail-closed (F13) | 100% |
+| navigation / action-policy | URL et recherches, panier/commande, libellés ambigus, risque conservé | Tests dédiés |
+| site-access / permission-broker | Hostname exact, once/always, admin, timeout/disconnect | Tests dédiés |
+| browser-agent | Nouvel onglet, recherche, destination, panier, libellé réel, moteur local | Tests avec Chrome simulé |
+| service-worker | Refus/approbation des workflows et lots d'actions via faux port de chat | Tests d'intégration |
 
 ---
 
@@ -320,8 +345,8 @@ Content Script (injection)
 
 3. **Actions** :
    ```
-   Sidebar → Service Worker (validation)
-   Service Worker → User (confirmation S7)
+   Sidebar → Service Worker (site + politique S7)
+   Service Worker → User (uniquement si autorisation ou confirmation requise)
    User ✓ → Service Worker → Content Script (exécution)
    ```
 
@@ -383,8 +408,8 @@ Vibe: "La capitale de la France est Paris."
 
 ### Les actions ne s'exécutent pas
 
-- Vérifiez que vous êtes sur un site non sensible
-- Vérifiez que vous avez bien confirmé l'action
+- Vérifiez que le site est ordinaire ou que vous avez autorisé son hostname dans la carte ou dans Options → Accès sites
+- Pour une commande, un paiement, un envoi ou une suppression, confirmez l'action concernée dans la carte au moment où elle apparaît
 - Vérifiez que le sélecteur est valide (utilisez les outils de développement pour tester)
 
 ### Le chat ne répond pas

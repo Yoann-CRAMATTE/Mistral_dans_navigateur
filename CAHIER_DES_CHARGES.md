@@ -6,11 +6,11 @@
 |---|---|
 | **Version** | 2.0 (validée) |
 | **Base** | Acquis de la V1 + analyse comparative « Claude in Chrome » (Anthropic) — la V1 reste récupérable dans l'historique git |
-| **Statut** | Validé pour développement |
+| **Statut** | Validé pour développement — additif « navigation et permissions » validé et implémenté |
 | **Cible navigateurs** | Chrome 116+, Edge (chromium) — **inchangé** |
 | **Modèle d'authentification** | Clé API Mistral (La Plateforme) ou compte Mistral via hôte natif Vibe — **inchangé** |
 
-> **Principe directeur de la V2** : prendre le meilleur des deux mondes. On absorbe les points forts de Claude in Chrome (multi-onglets, workflows rejouables, tâches planifiées, screening anti prompt-injection, contrôles admin) **sans renoncer** aux avantages de la V1 (Chrome **et** Edge, fail-closed, profil chiffré AES-GCM, confirmation humaine par défaut, publipostage, dictée vocale, clé API gratuite, zéro dépendance runtime, zéro backend).
+> **Principe directeur de la V2** : prendre le meilleur des deux mondes. On absorbe les points forts de Claude in Chrome (multi-onglets, workflows rejouables, tâches planifiées, screening anti prompt-injection, contrôles admin) **sans renoncer** aux avantages de la V1 (Chrome **et** Edge, fail-closed sur les actions engageantes et les contenus douteux, profil chiffré AES-GCM, confirmation humaine, publipostage, dictée vocale, clé API gratuite, zéro dépendance runtime, zéro backend). La navigation et la lecture sur les sites ordinaires sont autorisées par défaut ; la confirmation reste obligatoire au moment des actions engageantes.
 
 ---
 
@@ -22,11 +22,21 @@
 | F11 | Workflows enregistrés / rejouables + raccourcis | Claude in Chrome |
 | F12 | Tâches planifiées locales (chrome.alarms) | Claude in Chrome |
 | F13 | Contrôles admin équipe/entreprise (stratégies navigateur) | Claude in Chrome |
-| S7 | **Modifiée** : confirmation humaine par défaut ; exception pour les workflows approuvés (exécution sans re-confirmation étape par étape, sous screening S13) | Décision utilisateur |
+| S7 | **Modifiée** : navigation/lecture/recherche ordinaires autorisées ; panier sur demande ; confirmation séparée au moment de chaque commande, paiement, envoi ou suppression, y compris dans les workflows | Décision utilisateur |
 | S13 | **Nouvelle** : screening anti prompt-injection du contenu non fiable | Claude in Chrome |
 | S14 | **Nouvelle** : les tâches planifiées n'exécutent que des workflows approuvés, avec toutes les validations | Décision utilisateur |
 | NF7–NF8 | **Nouvelles** : contraintes MV3 des alarmes, budget de latence du screening | Technique |
 | — | Inchangés : F1–F9, S1–S6, S8–S12, NF1–NF6, Chrome+Edge, zéro backend | V1 |
+
+### 0.1 Additif validé — navigation et permissions
+
+- **Sites ordinaires** : navigation, lecture, sélection et recherche autorisées par défaut (GitHub, Amazon, Bing, e-commerce et comparatifs fournisseurs, y compris les sites inconnus valides).
+- **Catégories sensibles** : banques, webmails, paiements, administration, santé, etc. passent en `ask` avec un panneau utilisateur ; elles ne sont plus bloquées de façon opaque. GitHub n'appartient plus à cette liste.
+- **Règles par site** : hostname exact, décision `allow`/`ask`/`block`, portée `once` en `chrome.storage.session` ou `always` en `chrome.storage.local`. Les stratégies administrateur restent prioritaires.
+- **Nouvel onglet et recherche** : `open_tab` et `search_web` (Bing, Google ou DuckDuckGo) fonctionne sans lire l'onglet source. Pour `navigate`, c'est la destination qui est évaluée, ce qui permet de quitter une page sensible.
+- **Panier et commande** : l'ajout au panier est autorisé sur demande. La commande finale, le paiement, l'envoi et la suppression exigent une approbation séparée au moment de l'action, même si la demande initiale les mentionnait. Cette approbation n'est jamais mémorisée.
+- **Cible réelle** : le libellé trouvé dans la page est revérifié avant le clic. Un clic par coordonnées, une touche ou un libellé ambigu (« OK », « Continuer ») pendant une commande demande confirmation.
+- **Données sensibles et contenu menaçant** : mots de passe et cartes bancaires jamais saisis automatiquement ; un contenu détecté comme menaçant reste fail-closed et demande un arbitrage.
 
 ---
 
@@ -47,9 +57,9 @@ Toute personne disposant d'un compte Mistral La Plateforme et d'une clé API (gr
 | F1 | Panneau latéral de chat | Conversation avec un modèle Mistral, réponses en streaming SSE, historique local. |
 | F2 | Contexte de page | « Utiliser cette page » : titre, URL, sélection et texte de l'onglet actif envoyés au modèle. |
 | F3 | Actions sur la page | Actions proposées par l'assistant (`navigate`, `click`, `fill`, `scroll`, saisie, touches), exécutées selon S7. |
-| F4 | Sites sensibles | Liste de blocage (banque, webmail, paiement, hébergeurs de code…) : lecture et actions désactivées, fail-closed, extensible par l'utilisateur. |
+| F4 | Accès aux sites | Sites ordinaires autorisés ; catégories sensibles soumises à un panneau d'autorisation par hostname exact, avec règles utilisateur réutilisables et stratégies admin prioritaires. |
 | F5 | Popup | État de connexion, onglet actif, accès au panneau et aux options. |
-| F6 | Options | Clé API, modèle, max tokens, sites bloqués additionnels, test de connexion. |
+| F6 | Options | Clé API, modèle, max tokens, panneau « Accès sites » (autoriser, demander ou bloquer par hostname), sites bloqués additionnels, test de connexion. |
 | F7 | Compatibilité | Un seul codebase MV3 pour **Chrome et Edge**. |
 | F8 | Mémoire (profil) | Nom, prénom, adresse, e-mail, téléphone stockés **localement et chiffrés** (AES-GCM) ; pré-remplissage de formulaires avec confirmation par défaut et option « ne plus demander sur ce site ». |
 | F9 | Modèles & publipostage | Bibliothèque de lettres types importées par sélecteur de fichier, champs `{{…}}` remplis depuis la mémoire ou le chat ; sortie : presse-papiers, téléchargement, ou injection best-effort dans la page. |
@@ -58,8 +68,8 @@ Toute personne disposant d'un compte Mistral La Plateforme et d'une clé API (gr
 
 | ID | Fonctionnalité | Description |
 |----|----------------|-------------|
-| F10 | **Multi-onglets** | L'assistant peut lire et agir sur **plusieurs onglets** dans une même tâche (ex. comparer deux pages, reporter des données de l'onglet A vers le onglet B). Chaque onglet reste soumis à F4. En mode manuel, confirmation par onglet. Maximum 5 onglets impliquées simultanément dans une tâche. |
-| F11 | **Workflows enregistrés / rejouables** | Enregistrer une séquence d'actions (par démonstration guidée ou à partir d'un échange approuvé), la stocker **localement**, la rejouer à la demande ou via un **raccourci** (commande `/` dans le chat). **Approbation à la création et à chaque modification** (S7) ; à l'exécution, pas de re-confirmation étape par étape, mais **screening S13 à chaque action** et bouton d'arrêt permanent. Validation S6 rejouée à chaque exécution (les pages changent). |
+| F10 | **Multi-onglets** | L'assistant peut lire et agir sur **plusieurs onglets** dans une même tâche (5 maximum), ouvrir un **nouvel onglet** et lancer une **recherche web** sans lire l'onglet source. Chaque cible est soumise à F4 ; pour une navigation, seule la destination est évaluée. |
+| F11 | **Workflows enregistrés / rejouables** | Enregistrer une séquence d'actions, la stocker **localement**, la rejouer à la demande ou via `/nom`. **Approbation à la création et à chaque modification** ; validation S6 rejouée et bouton d'arrêt permanent. Les actions ordinaires sont rejouées sans confirmation étape par étape, mais chaque commande, paiement, envoi ou suppression redemande une **confirmation séparée au moment de l'action**. Le risque constaté à l'enregistrement est conservé dans l'étape. |
 | F12 | **Tâches planifiées** | Exécuter un workflow F11 à intervalle (quotidien, hebdo, mensuel) via `chrome.alarms`, **100 % local, sans backend**. Activation explicite par workflow. Journal des exécutions local et purgeable, notification après chaque exécution. **Contrainte documentée** : ne s'exécute que lorsque le navigateur tourne (limite MV3). |
 | F13 | **Contrôles admin (équipes/entreprises)** | Déploiement de **stratégies navigateur** (Chrome/Edge enterprise policies via `chrome.storage.managed`, lecture seule pour l'extension) : blocklist/allowlist de sites imposée, verrouillage de réglages (ex. interdire l'exécution automatique des workflows). **Les stratégies admin priment sur les réglages utilisateur**, valeurs par défaut fail-closed. |
 
@@ -79,22 +89,22 @@ Toute personne disposant d'un compte Mistral La Plateforme et d'une clé API (gr
 - **S2** — Permissions minimales : `storage`, `scripting`, `tabs`, `activeTab`, `sidePanel` (+ `nativeMessaging`, `debugger` pour le moteur local/outils ; **`alarms` ajouté en V2 pour F12**, justifié et documenté).
 - **S3** — CSP MV3 par défaut : aucun code distant, aucun `eval`.
 - **S4** — `navigate` limité à `http:`/`https:`.
-- **S5** — Toute URL malformée/inconnue est traitée comme sensible (fail-closed).
 - **S6** — Validation stricte des actions : type connu, sélecteur ≤ 500 caractères, valeur ≤ 5 000 caractères, lot ≤ 10 actions. **Rejouée à chaque exécution de workflow (F11) et de tâche planifiée (F12).**
 - **S8** — Profil F8 chiffré au repos (AES-GCM via WebCrypto), jamais transmis à l'API ni à un tiers.
 - **S9** — Champs interdits au remplissage automatique : mot de passe, carte bancaire, CVV, codes de sécurité.
 - **S10** — Consentement « ne plus demander » stocké par domaine, réversible.
-- **S11** — Bouton « Effacer toute la mémoire » (profil + consentements + **workflows + planifications + journaux**, nouveau en V2), suppression définitive.
+- **S11** — Bouton « Effacer toute la mémoire » (profil + consentements + règles d'accès + **workflows + planifications + journaux**), suppression définitive des stockages local et de session concernés.
 - **S12** — Les modèles F9 ne sont jamais envoyés à l'API Mistral tels quels.
 
 ### 5.2 Exigences modifiées / nouvelles V2
 
-- **S7 (modifiée)** — **Confirmation humaine obligatoire avant chaque lot d'actions en conversation libre** (inchangé). **Exception encadrée** : les workflows F11 **approuvés à la création** s'exécutent sans re-confirmation étape par étape, à condition que (a) chaque action passe le **screening S13**, (b) la validation S6 soit rejouée, (c) un **bouton d'arrêt** soit permanent et visible, (d) toute **modification** du workflow exige une **nouvelle approbation**. Les achats, paiements, envois et suppressions restent **toujours** soumis à une demande explicite de l'utilisateur, y compris dans les workflows.
+- **S5 (modifiée)** — URL malformée ou schéma non web bloquée (fail-closed). Une URL HTTP(S) inconnue mais valide est un site ordinaire autorisé ; les catégories sensibles passent en `ask` et les blocages admin/utilisateur restent fermés.
+- **S7 (modifiée)** — **Navigation, lecture et recherche autorisées sur les sites ordinaires**. L'ajout au panier est autorisé lorsqu'il est demandé ; un panier non demandé demande confirmation. **Toute commande finale, tout paiement, envoi ou suppression exige une approbation humaine séparée au moment de l'action**, même si la demande initiale la mentionnait et même dans un workflow approuvé. Cette approbation vaut uniquement pour l'action présente et n'est jamais persistée. Les clics par coordonnées, touches et libellés ambigus pendant une commande sont soumis à la même confirmation. Les workflows conservent la validation S6, le screening S13 et le bouton d'arrêt ; les lots d'actions et le moteur local appliquent la même politique.
 - **S13 (nouvelle)** — **Screening anti prompt-injection**. Tout contenu non fiable (page web, email, document importé) est traité comme *donnée, jamais comme instruction*. Double approche :
-  1. **Règles déterministes locales** : les instructions trouvées dans le contenu des pages ne sont jamais exécutées comme des ordres ; chaque action doit correspondre à la demande originale de l'utilisateur (rappelée dans le contexte de l'agent) ; toute action qui n'y correspond pas est bloquée.
+  1. **Règles déterministes locales** : les instructions trouvées dans le contenu des pages ne sont jamais exécutées comme des ordres ; la politique d'action distingue navigation, panier et finalisation, puis revérifie le libellé réel de la cible avant le clic ;
   2. **Classification par l'API Mistral** (endpoint de modération ou appel dédié à un petit modèle) pour détecter les tentatives d'injection dans le contenu avant qu'il n'influence l'agent. Aucun classifieur local embarqué (respect de NF1).
   En cas de doute : **blocage + demande de confirmation (fail-closed)**. Le screening s'applique au chat libre, aux workflows F11 et aux tâches planifiées F12.
-- **S14 (nouvelle)** — **Tâches planifiées sûres** : F12 ne peut exécuter que des workflows F11 approuvés ; elles héritent de toutes les validations (S4, S5, S6, S13) ; chaque exécution est journalisée localement et notifiée ; désactivation en un clic.
+- **S14 (nouvelle)** — **Tâches planifiées sûres** : F12 ne peut exécuter que des workflows F11 approuvés ; elles héritent de toutes les validations (S4, S5, S6, S13) ; chaque exécution est journalisée localement et notifiée ; désactivation en un clic. **Les workflows contenant une action engageante ne sont pas planifiables**, car personne ne peut confirmer au moment de l'alarme.
 
 ## 6. Exigences non fonctionnelles
 
@@ -112,19 +122,28 @@ Toute personne disposant d'un compte Mistral La Plateforme et d'une clé API (gr
 ```
 extension/
 ├── manifest.json                    # MV3, service worker module, side panel (+ permission alarms)
-├── src/background/service-worker.js # routage messages, actions page, port de chat, mémoire, modèles
-│                                     # + NOUVEAU : gestionnaire multi-onglets (F10), moteur de
-│                                     #   workflows (F11), planificateur chrome.alarms (F12),
-│                                     #   module de screening S13, lecture stratégies admin (F13)
-├── src/sidebar/                     # panneau de chat (+ raccourcis /workflows, journal F12)
+├── src/background/
+│   ├── service-worker.js            # routage, workflows, planification, broker de permissions
+│   ├── browser-agent.js             # outils navigateur, open_tab/search_web, politique des cibles
+│   └── local-engine.js              # moteur local Vibe, relié au même broker
+├── src/sidebar/                     # chat + permission.css (carte d'arbitrage utilisateur)
 ├── src/popup/                       # popup
-├── src/options/                     # réglages (+ workflows, planifications, stratégies admin)
-└── src/shared/                      # contrats de messages, sites sensibles, contexte page,
-                                      # client Mistral (SSE + modération S13), prompts, chiffrement,
-                                      # publipostage, validateur de workflows
+├── src/options/                     # réglages + site-access-panel.js/css (« Accès sites »)
+└── src/shared/
+    ├── navigation.js                # URL HTTP(S) et recherches Bing/Google/DuckDuckGo
+    ├── site-access.js               # décision par site, rules once/always, priorités admin
+    ├── action-policy.js             # panier, checkout, actions engageantes, données sensibles
+    ├── permission-broker.js         # demandes/réponses utilisateur avec timeout et disconnect
+    ├── sensitive-sites.js           # catégories nécessitant une autorisation
+    ├── prompt-guard.js              # screening anti-injection S13
+    ├── workflows.js                 # validation, empreinte et risque conservé par étape
+    ├── scheduler.js                 # planification F12
+    ├── admin-policies.js            # stratégies admin F13
+    ├── messages.js                  # contrats de messages
+    └── tabs.js                      # limite multi-onglets F10
 ```
 
-Flux : popup/sidebar → `chrome.runtime` → service worker → `chrome.scripting`/`chrome.debugger` (lecture/actions multi-onglets) ; chat en streaming via port dédié vers l'API Mistral ; workflows et planifications exécutés par le service worker avec screening S13 à chaque étape ; stratégies admin lues via `chrome.storage.managed`.
+Flux : popup/sidebar → `chrome.runtime` → service worker → `chrome.scripting`/`chrome.debugger` (lecture/actions multi-onglets) ; chat en streaming via port dédié vers l'API Mistral ; `PERMISSION_REQUEST`/`PERMISSION_RESPONSE` sur le port de chat pour les accès et actions soumis à arbitrage ; workflows et planifications exécutés par le service worker avec screening S13 et politique S7 ; stratégies admin lues via `chrome.storage.managed`.
 
 ## 8. Authentification et coûts
 
@@ -135,6 +154,7 @@ Flux : popup/sidebar → `chrome.runtime` → service worker → `chrome.scripti
 ## 9. Données et stockage
 
 - Clé API, réglages, consentements par site : `chrome.storage.local`.
+- Règles d'accès « always » : `chrome.storage.local` (`sitePermissions`) ; règles « once » : `chrome.storage.session` (`siteSessionPermissions`). Les approbations d'actions engageantes ne sont jamais stockées.
 - Profil F8 chiffré : `chrome.storage.local` (AES-GCM).
 - Modèles F9 : IndexedDB.
 - **Workflows F11** : IndexedDB ou `chrome.storage.local` (local uniquement, avec version et empreinte d'approbation — toute modification invalide l'approbation, S7).
@@ -145,9 +165,10 @@ Flux : popup/sidebar → `chrome.runtime` → service worker → `chrome.scripti
 ## 10. Qualité, tests et recette
 
 - Tests unitaires V1 conservés : manifest, contrats de messages, validation d'actions, sites sensibles, extraction de contexte, client Mistral (SSE + erreurs HTTP), prompts/publipostage, chiffrement.
-- **Nouveaux tests V2** : validation et versioning des workflows (S7/S6 rejoué), détection d'instructions injectées (S13, cas déterministes + mocks API), planification (S14, mocks `chrome.alarms`), primauté des stratégies admin (F13), multi-onglets (F10, isolation des onglets sensibles).
+- **Tests navigation et permissions** : URL/recherche, intention panier/commande, hostname exact, règles once/always, priorités admin, broker avec timeout/disconnect, GitHub/Amazon/Bing autorisés, nouvel onglet depuis une page sensible, libellé réel revérifié, moteur local, workflows et lots d'actions avec faux port de chat.
+- **État vérifié** : 207 tests `node:test` verts, syntaxe de tous les JS/MJS, validation JSON, identifiants HTML et références locales, CSS et `git diff --check`.
 - Check : syntaxe de tous les fichiers JS + validation JSON des manifests.
-- Recette manuelle : chargement non empaqueté sur Chrome **et** Edge, chat réel, action approuvée/refusée, site sensible bloqué, remplissage F8, génération F9, **\+ V2** : tâche multi-onglets, création/approbation/modification/rejeu d'un workflow, exécution planifiée (navigateur ouvert), blocage d'une page à contenu injecté, stratégie admin imposée.
+- Recette manuelle : chargement non empaqueté sur Chrome **et** Edge, chat réel, GitHub vers Bing « chapeau melon » sans lire GitHub, recherche dans un nouvel onglet, lecture/comparatif Amazon, autorisation banque une fois/toujours puis révocation dans Options, ajout au panier, refus puis approbation séparée de Commander, workflow avec action engageante, remplissage F8, génération F9, tâche multi-onglets, exécution planifiée d'un workflow sans risque, page à contenu injecté et stratégie admin imposée.
 
 ## 11. Livrables
 
@@ -162,7 +183,7 @@ Flux : popup/sidebar → `chrome.runtime` → service worker → `chrome.scripti
 | Risque | Mitigation |
 |--------|------------|
 | Évolution des offres/limites Mistral | Client API isolé dans un module ; doc à jour dans le README. |
-| Faux positifs/négatifs des sites sensibles | Liste extensible + fail-closed + stratégies admin (F13). |
+| Faux positifs/négatifs des sites sensibles | Hostname exact pour les règles utilisateur, comparaison par labels pour les catégories, panneau d'arbitrage et stratégies admin (F13). |
 | **Prompt injection résiduel malgré S13** (risque documenté par Anthropic comme inhérent) | Défense en profondeur : règles déterministes + classifieur API + fail-closed + confirmation humaine par défaut (S7) ; red teaming avant toute activation du mode auto des workflows. |
 | Dérive des sélecteurs dans les workflows rejoués (les pages changent) | Validation S6 rejouée à chaque exécution ; échec explicite et demande de ré-approbation en cas de modification. |
 | Exécution planifiée en l'absence de l'utilisateur | Journal + notification après chaque exécution (S14), bouton d'arrêt, possibilité de limiter un workflow à la lecture seule. |
@@ -173,4 +194,4 @@ Flux : popup/sidebar → `chrome.runtime` → service worker → `chrome.scripti
 
 ---
 
-**Statut** : V2.0 **validée** — référentiel unique du projet (la V1.0 reste récupérable dans l'historique git). Prochaine étape : planification de l'implémentation par lots (recommandé : lot 1 = S13 + S7 amendée, lot 2 = F11 workflows, lot 3 = F10 multi-onglets, lot 4 = F12 planification, lot 5 = F13 admin).
+**Statut** : V2.0 **validée**, avec additif « navigation et permissions » validé et implémenté — référentiel unique du projet (la V1.0 reste récupérable dans l'historique git). Les 207 tests automatisés et les contrôles statiques sont verts. Reste la recette manuelle dans Chrome et Edge installés, notamment les gestes réellement déclenchés dans le panneau latéral.
