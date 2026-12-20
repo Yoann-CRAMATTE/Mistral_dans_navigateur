@@ -11,7 +11,12 @@
     "test:sensitive": "node --test test/sensitive-sites.test.js",
     "test:encryption": "node --test test/encryption.test.js",
     "test:actions": "node --test test/actions.test.js",
-    "test:all": "npm run test:manifest && npm run test:messages && npm run test:sensitive && npm run test:encryption && npm run test:actions",
+    "test:all": "node --test",
+    "test:guard": "node --test test/prompt-guard.test.js",
+    "test:workflows": "node --test test/workflows.test.js",
+    "test:scheduler": "node --test test/scheduler.test.js",
+    "test:tabs": "node --test test/tabs.test.js",
+    "test:admin": "node --test test/admin-policies.test.js",
     "validate": "node validate.js",
     "build": "node build.js",
     "clean": "rm -rf dist/ *.zip"

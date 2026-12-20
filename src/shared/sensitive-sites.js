@@ -15,7 +15,10 @@ export const SensitiveCategories = {
   GOVERNMENT: 'Sites gouvernementaux',
   HEALTH: 'Santé',
   SOCIAL: 'Réseaux sociaux',
-  ADMIN: 'Panels d\'administration'
+  ADMIN: 'Panels d\'administration',
+  PASSWORD_MANAGERS: 'Password Managers',
+  SECURITY: 'Security',
+  HOSTING: 'Hosting'
 };
 
 // ============================================
@@ -228,6 +231,10 @@ export const SENSITIVE_SITES = [
 export function isSensitiveUrl(url) {
   try {
     const parsed = new URL(url);
+    // Seuls http et https sont traités ; les autres schémas (ftp:, mailto:…) sont bloqués
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return true;
+    // Pages d'administration et de connexion, reconnues au chemin
+    if (/\/(wp-admin|wp-login|admin|login|cpanel)(\/|\.php|$)/.test(parsed.pathname.toLowerCase())) return true;
     const hostname = parsed.hostname.toLowerCase();
     
     for (const site of SENSITIVE_SITES) {
@@ -238,8 +245,8 @@ export function isSensitiveUrl(url) {
       }
     }
     
-    // S5: URL malformée ou inconnue -> fail-closed
-    return true;
+    // URL valide mais absente de la liste : pas sensible (les URL malformées restent bloquées ci-dessous)
+    return false;
   } catch (e) {
     // URL invalide -> traitée comme sensible
     console.log(`URL invalide ou malformée: ${url}`);

@@ -253,8 +253,7 @@ describe('Validation des actions (F3, S6, S7)', () => {
 
     it('devrait valider un workflow avec des valeurs spéciales', () => {
       const workflow = [
-        { type: 'fill', selector: '#text', value: 'Hello
-World' },
+        { type: 'fill', selector: '#text', value: 'Hello\nWorld' },
         { type: 'fill', selector: '#special', value: 'éèàç^$*()@!#' },
         { type: 'fill', selector: '#unicode', value: '你好世界 🌍' }
       ];
@@ -367,6 +366,16 @@ World' },
 describe('Fonctions créatrices d\'actions', async () => {
   const actionModule = await import('../src/shared/messages.js');
   const { navigateAction, clickAction, fillAction, scrollAction, ActionTypes } = actionModule;
+
+  // Validation locale (S6) : la fonction validateAction du bloc principal
+  // n'est pas accessible ici (portée de describe).
+  const validTypes = ['navigate', 'click', 'fill', 'scroll'];
+  function validateAction(action) {
+    if (!validTypes.includes(action.type)) return false;
+    if (action.selector && String(action.selector).length > 500) return false;
+    if (action.value && String(action.value).length > 5000) return false;
+    return true;
+  }
 
   it('navigateAction devrait créer une action navigate valide', () => {
     const action = navigateAction('https://example.com');

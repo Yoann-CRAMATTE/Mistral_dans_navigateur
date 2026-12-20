@@ -27,6 +27,11 @@ let currentProfile = {
 
 let templates = [];
 let selectedFile = null;
+let workflows = [];
+// Importé dynamiquement dans init() (script classique, pas un module)
+let isHighRiskAction = () => false;
+let schedules = [];
+let scheduleJournal = [];
 
 // ============================================
 // Éléments DOM
@@ -114,6 +119,12 @@ async function loadAbout() {
 }
 
 async function init() {
+  // Screening S13 réutilisé pour la confirmation des workflows à haut risque
+  try {
+    const guard = await import('../../shared/prompt-guard.js');
+    isHighRiskAction = guard.isHighRiskAction;
+  } catch { /* repli : pas de détection de haut risque */ }
+
   // Charger les réglages
   await loadSettings();
   loadAbout().catch(() => { /* la rubrique reste vide si le fichier manque */ });
@@ -123,6 +134,24 @@ async function init() {
   
   // Charger les modèles
   await loadTemplates();
+
+  // F11 : charger les workflows
+  await loadWorkflows();
+
+  // F12 : charger les planifications
+  await loadSchedules();
+
+  // F13 : stratégies administrateur éventuelles
+  try {
+    const { policies } = await chrome.runtime.sendMessage({ type: 'ADMIN_POLICIES_GET' });
+    if (policies?.lockSettings) {
+      document.getElementById('saveBtn').disabled = true;
+      showConnectionStatus('Réglages verrouillés par la stratégie administrateur (F13).', 'warning');
+    } else if (policies?.blockedSites?.length || policies?.allowedSites?.length) {
+      showConnectionStatus('Des stratégies administrateur sont actives sur ce navigateur (F13).', 'warning');
+    }
+  } catch { /* pas de politique déployée */ }
+  
   
   // Charger les sites bloqués
   await loadBlockedSites();
@@ -285,6 +314,201 @@ function renderBlockedSites() {
       removeBlockedSite(site);
     });
   });
+}
+
+// ============================================
+// Workflows (F11, S7 amendée)
+// ============================================
+
+async function loadWorkflows() {
+  const response = await chrome.runtime.sendMessage({ type: 'WORKFLOW_LIST' });
+  workflows = response?.workflows || [];
+  renderWorkflows();
+  renderScheduleWorkflowSelect();
+}
+
+function renderWorkflows() {
+  const list = document.getElementById('workflowsList');
+  if (!list) return;
+  if (workflows.length === 0) {
+    list.innerHTML = '<p class="empty-state">Aucun workflow enregistré. Enregistrez-en un depuis le panneau de chat (bouton ●).</p>';
+    return;
+  }
+  list.innerHTML = workflows.map((w) => `
+    <div class="template-item" data-id="${w.id}">
+      <span class="template-name">${escapeHtml(w.name)}
+        <span class="subtle"> — ${w.steps.length} étape(s) · ${w.approved ? 'approuvé' : 'en attente d\'approbation'}${w.readOnly ? ' · lecture seule' : ''}</span>
+      </span>
+      <div class="template-actions">
+        <button class="btn-action-template approve" data-id="${w.id}" title="${w.approved ? 'Réapprouver' : 'Approuver'}">✓</button>
+        <button class="btn-action-template run" data-id="${w.id}" title="Exécuter maintenant">▶</button>
+        <button class="btn-action-template rename" data-id="${w.id}" title="Renommer">✎</button>
+        <button class="btn-action-template delete" data-id="${w.id}" title="Supprimer">✕</button>
+      </div>
+    </div>
+  `).join('');
+
+  list.querySelectorAll('.btn-action-template.approve').forEach((btn) => {
+    btn.addEventListener('click', () => approveWorkflowById(btn.getAttribute('data-id')));
+  });
+  list.querySelectorAll('.btn-action-template.run').forEach((btn) => {
+    btn.addEventListener('click', () => runWorkflowById(btn.getAttribute('data-id')));
+  });
+  list.querySelectorAll('.btn-action-template.rename').forEach((btn) => {
+    btn.addEventListener('click', () => renameWorkflowById(btn.getAttribute('data-id')));
+  });
+  list.querySelectorAll('.btn-action-template.delete').forEach((btn) => {
+    btn.addEventListener('click', () => deleteWorkflowById(btn.getAttribute('data-id')));
+  });
+}
+
+async function approveWorkflowById(id) {
+  await chrome.runtime.sendMessage({ type: 'WORKFLOW_APPROVE', id });
+  await loadWorkflows();
+  showConnectionStatus('Workflow approuvé : il peut s\'exécuter sans confirmation à chaque étape (screening S13 actif).', 'success');
+}
+
+async function runWorkflowById(id) {
+  const wf = workflows.find((w) => w.id === id);
+  if (!wf) return;
+  // S7 : les workflows à haut risque exigent une confirmation explicite à chaque exécution
+  let confirmHighRisk = false;
+  if (wf.steps.some((s) => isHighRiskAction(s))) {
+    confirmHighRisk = confirm(`Le workflow « ${wf.name} » contient une action à haut risque (achat, paiement, suppression ou envoi).\n\nConfirmez-vous son exécution explicite ?`);
+    if (!confirmHighRisk) return;
+  }
+  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  const response = await chrome.runtime.sendMessage({
+    type: 'WORKFLOW_RUN',
+    id,
+    tabId: tabs[0]?.id,
+    confirmHighRisk,
+  });
+  if (response?.success) {
+    const results = response.results || [];
+    showConnectionStatus(`Workflow terminé : ${results.filter((r) => r.success).length}/${results.length} étapes réussies.`, 'success');
+  } else {
+    showConnectionStatus(response?.error || 'Exécution impossible', 'error');
+  }
+}
+
+async function renameWorkflowById(id) {
+  const wf = workflows.find((w) => w.id === id);
+  if (!wf) return;
+  const name = prompt('Nouveau nom du workflow :', wf.name);
+  if (!name || !name.trim()) return;
+  await chrome.runtime.sendMessage({ type: 'WORKFLOW_RENAME', id, name: name.trim() });
+  await loadWorkflows();
+}
+
+async function deleteWorkflowById(id) {
+  if (!confirm('Supprimer ce workflow ?')) return;
+  await chrome.runtime.sendMessage({ type: 'WORKFLOW_DELETE', id });
+  await loadWorkflows();
+  showConnectionStatus('Workflow supprimé', 'success');
+}
+
+// ============================================
+// Tâches planifiées (F12, S14)
+// ============================================
+
+async function loadSchedules() {
+  const [schedResponse, journalResponse] = await Promise.all([
+    chrome.runtime.sendMessage({ type: 'SCHEDULE_LIST' }),
+    chrome.runtime.sendMessage({ type: 'SCHEDULE_JOURNAL' }),
+  ]);
+  schedules = schedResponse?.schedules || [];
+  scheduleJournal = journalResponse?.journal || [];
+  renderSchedules();
+  renderScheduleJournal();
+  renderScheduleWorkflowSelect();
+}
+
+function renderScheduleWorkflowSelect() {
+  const select = document.getElementById('scheduleWorkflow');
+  if (!select) return;
+  const approved = workflows.filter((w) => w.approved);
+  select.innerHTML = approved.length === 0
+    ? '<option value="">Aucun workflow approuvé</option>'
+    : approved.map((w) => `<option value="${w.id}">${escapeHtml(w.name)}</option>`).join('');
+}
+
+function renderSchedules() {
+  const list = document.getElementById('schedulesList');
+  if (!list) return;
+  if (schedules.length === 0) {
+    list.innerHTML = '<p class="empty-state">Aucune tâche planifiée</p>';
+    return;
+  }
+  const labels = { daily: 'chaque jour', weekly: 'chaque semaine', monthly: 'chaque mois' };
+  list.innerHTML = schedules.map((s) => `
+    <div class="template-item" data-id="${s.id}">
+      <span class="template-name">${escapeHtml(s.workflowName)}
+        <span class="subtle"> — ${labels[s.interval] || s.interval} · ${s.enabled ? 'active' : 'en pause'}${s.lastRun ? ` · dernier passage : ${new Date(s.lastRun).toLocaleString('fr-FR')}` : ''}</span>
+      </span>
+      <div class="template-actions">
+        <button class="btn-action-template toggle" data-id="${s.id}" data-enabled="${s.enabled}" title="${s.enabled ? 'Mettre en pause' : 'Activer'}">${s.enabled ? 'II' : '▶'}</button>
+        <button class="btn-action-template run" data-id="${s.id}" title="Exécuter maintenant">▶</button>
+        <button class="btn-action-template delete" data-id="${s.id}" title="Supprimer">✕</button>
+      </div>
+    </div>
+  `).join('');
+
+  list.querySelectorAll('.btn-action-template.toggle').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-id');
+      const enabled = btn.getAttribute('data-enabled') !== 'true';
+      await chrome.runtime.sendMessage({ type: 'SCHEDULE_TOGGLE', id, enabled });
+      await loadSchedules();
+    });
+  });
+  list.querySelectorAll('.btn-action-template.run').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      const response = await chrome.runtime.sendMessage({ type: 'SCHEDULE_RUN_NOW', id: btn.getAttribute('data-id'), tabId: tabs[0]?.id });
+      showConnectionStatus(response?.success ? 'Exécution terminée.' : (response?.error || 'Échec de l\'exécution'), response?.success ? 'success' : 'error');
+      await loadSchedules();
+    });
+  });
+  list.querySelectorAll('.btn-action-template.delete').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('Supprimer cette planification ?')) return;
+      await chrome.runtime.sendMessage({ type: 'SCHEDULE_DELETE', id: btn.getAttribute('data-id') });
+      await loadSchedules();
+    });
+  });
+}
+
+function renderScheduleJournal() {
+  const list = document.getElementById('scheduleJournal');
+  if (!list) return;
+  if (scheduleJournal.length === 0) {
+    list.innerHTML = '<p class="empty-state">Aucune exécution</p>';
+    return;
+  }
+  list.innerHTML = scheduleJournal.slice(0, 20).map((e) => `
+    <div class="template-item">
+      <span class="template-name">
+        <span class="subtle">${new Date(e.timestamp).toLocaleString('fr-FR')} · ${e.status === 'success' ? 'succès' : `échec : ${escapeHtml(e.error || '')}`}</span>
+      </span>
+    </div>
+  `).join('');
+}
+
+async function addSchedule() {
+  const workflowId = document.getElementById('scheduleWorkflow').value;
+  const interval = document.getElementById('scheduleInterval').value;
+  if (!workflowId) {
+    showConnectionStatus('Aucun workflow approuvé à planifier. Approuvez d\'abord un workflow dans l\'onglet Workflows.', 'warning');
+    return;
+  }
+  const response = await chrome.runtime.sendMessage({ type: 'SCHEDULE_SAVE', workflowId, interval });
+  if (response?.success) {
+    showConnectionStatus('Tâche planifiée. Elle s\'exécutera uniquement lorsque le navigateur est ouvert.', 'success');
+    await loadSchedules();
+  } else {
+    showConnectionStatus(response?.error || 'Planification impossible', 'error');
+  }
 }
 
 // ============================================
@@ -698,6 +922,7 @@ function setupEventListeners() {
   setupBlockedSites();
   setupSecurity();
   setupGlobalSave();
+  document.getElementById('addScheduleBtn').addEventListener('click', addSchedule);
 }
 
 // ============================================

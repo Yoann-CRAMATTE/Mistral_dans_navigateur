@@ -52,6 +52,22 @@
         </svg>
         <span>Modèles</span>
       </button>
+      <button class="nav-item" data-section="workflows">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polyline points="17 1 21 5 17 9"/>
+          <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+          <polyline points="7 23 3 19 7 15"/>
+          <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+        </svg>
+        <span>Workflows</span>
+      </button>
+      <button class="nav-item" data-section="schedules">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"/>
+          <polyline points="12,6 12,12 16,14"/>
+        </svg>
+        <span>Planification</span>
+      </button>
       <button class="nav-item" data-section="blocked">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <circle cx="12" cy="12" r="10"/>
@@ -256,6 +272,50 @@
             </svg>
             Ajouter le modèle
           </button>
+        </div>
+      </section>
+
+      <!-- Section Workflows -->
+      <section class="options-section" id="workflowsSection">
+        <h2>Workflows</h2>
+        <p class="section-description">
+          Enregistrez une séquence d'actions depuis le panneau de chat (bouton ●), puis approuvez-la ici.
+          Un workflow approuvé s'exécute sans confirmation à chaque étape, avec screening de sécurité à chaque action.
+          Toute modification exige une nouvelle approbation. Lancez-le dans le chat avec <code>/nom_du_workflow</code>.
+        </p>
+        <div class="templates-list" id="workflowsList">
+          <p class="empty-state">Aucun workflow enregistré</p>
+        </div>
+      </section>
+
+      <!-- Section Planification -->
+      <section class="options-section" id="schedulesSection">
+        <h2>Tâches planifiées</h2>
+        <p class="section-description">
+          Exécutez un workflow approuvé automatiquement, à intervalle régulier.
+          Fonctionne uniquement lorsque le navigateur est ouvert. Chaque exécution est journalisée et notifiée.
+        </p>
+        <div class="form-group">
+          <label for="scheduleWorkflow">Workflow à planifier</label>
+          <select id="scheduleWorkflow"></select>
+        </div>
+        <div class="form-group">
+          <label for="scheduleInterval">Fréquence</label>
+          <select id="scheduleInterval">
+            <option value="daily">Chaque jour</option>
+            <option value="weekly">Chaque semaine</option>
+            <option value="monthly">Chaque mois</option>
+          </select>
+        </div>
+        <div class="form-actions">
+          <button class="btn-primary" id="addScheduleBtn">Planifier</button>
+        </div>
+        <div class="templates-list" id="schedulesList">
+          <p class="empty-state">Aucune tâche planifiée</p>
+        </div>
+        <h3>Journal des exécutions</h3>
+        <div class="templates-list" id="scheduleJournal">
+          <p class="empty-state">Aucune exécution</p>
         </div>
       </section>
 

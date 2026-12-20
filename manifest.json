@@ -10,7 +10,9 @@
     "activeTab",
     "sidePanel",
     "nativeMessaging",
-    "debugger"
+    "debugger",
+    "alarms",
+    "notifications"
   ],
   "host_permissions": [
     "http://*/*",
@@ -43,5 +45,8 @@
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+  },
+  "storage": {
+    "managed_schema": "src/shared/admin-schema.json"
   }
 }

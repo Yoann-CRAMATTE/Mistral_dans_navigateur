@@ -6,6 +6,24 @@
 
 import { sendLocal, resetLocal } from './local-engine.js';
 import { runBrowserTask } from './browser-agent.js';
+import {
+  createWorkflow,
+  isWorkflowApproved,
+  approveWorkflow,
+  validateWorkflowSteps,
+  validateWorkflowRun,
+  matchWorkflowShortcut,
+} from '../shared/workflows.js';
+import { isHighRiskAction, validateActionAgainstRequest } from '../shared/prompt-guard.js';
+import { getAdminPolicies, isUrlAllowedByPolicies } from '../shared/admin-policies.js';
+import {
+  createSchedule,
+  alarmName,
+  scheduleIdFromAlarm,
+  journalEntry,
+  addJournalEntry,
+  JOURNAL_MAX,
+} from '../shared/scheduler.js';
 
 // Modèle de l'assistant : doit accepter les images et les appels d'outils (à vérifier sur le compte)
 const AGENT_MODEL = 'mistral-medium-latest';
@@ -367,9 +385,9 @@ async function handleChatStream(stream, onChunk, onComplete, onError) {
  */
 async function getPageContext(tabId) {
   try {
-    // Vérifier si c'est un site sensible
+    // Vérifier si c'est un site sensible (liste + stratégies admin F13)
     const tab = await chrome.tabs.get(tabId);
-    if (isSensitiveUrl(tab.url)) {
+    if (await isSensitiveWithPolicies(tab.url)) {
       throw new Error('Site sensible - lecture désactivée');
     }
     
@@ -682,9 +700,14 @@ async function clearAllMemory() {
     'encryptedProfile',
     ENCRYPTION_KEY_STORAGE,
     'consentCache',
-    'chatHistory'
+    'chatHistory',
+    'workflows',
+    'schedules',
+    'scheduleJournal'
   ]);
   conversationHistory = [];
+  recordingDraft = null;
+  workflowStop = false;
 }
 
 /**
@@ -911,6 +934,243 @@ async function deleteConversation(id) {
 }
 
 // ============================================
+// Workflows (F11) et approbation (S7 amendée, S14)
+// ============================================
+
+let recordingDraft = null; // { steps: [] } pendant un enregistrement
+let workflowStop = false;
+
+async function getWorkflows() {
+  const { workflows = [] } = await chrome.storage.local.get('workflows');
+  return workflows;
+}
+
+async function saveWorkflows(workflows) {
+  await chrome.storage.local.set({ workflows });
+}
+
+/**
+ * Vérifie une URL contre la liste sensible ET les stratégies admin (F13).
+ * Fail-closed : URL invalide ou hors allowlist admin = sensible.
+ */
+async function isSensitiveWithPolicies(url) {
+  if (isSensitiveUrl(url)) return true;
+  const policies = await getAdminPolicies();
+  return !isUrlAllowedByPolicies(url, policies);
+}
+
+/**
+ * Exécute une étape de workflow dans la page (F11).
+ * Fonction autonome : sérialisée par chrome.scripting, sans référence externe.
+ * Sélecteurs étendus : CSS classique, « text=<query> » (clic par texte),
+ * « @focus » (élément actif). Types : navigate, click, fill, scroll, press_key.
+ */
+function executeWorkflowStep(action) {
+  const sensitiveKeywords = ['password', 'passwd', 'pwd', 'credit', 'card', 'cvv', 'cvc', 'security', 'code', 'pin', 'secret', 'token', 'api'];
+  function isSensitive(el) {
+    if (!el) return true;
+    const type = (el.type || '').toLowerCase();
+    const name = (el.name || '').toLowerCase();
+    const id = (el.id || '').toLowerCase();
+    const cls = (typeof el.className === 'string' ? el.className : '').toLowerCase();
+    if (el.tagName === 'INPUT' && ['password', 'creditcard', 'cvv', 'cvc'].includes(type)) return true;
+    return sensitiveKeywords.some((k) => name.includes(k) || id.includes(k) || cls.includes(k));
+  }
+  function findByText(query) {
+    const needle = query.toLowerCase();
+    const candidates = document.querySelectorAll('a, button, input, textarea, select, label, summary, [role=button], [role=link], [role=textbox], [role=combobox], [contenteditable=true]');
+    for (const el of candidates) {
+      const text = [el.innerText, el.value, el.placeholder, el.getAttribute('aria-label'), el.title, el.name]
+        .filter(Boolean).join(' ').toLowerCase();
+      if (text.includes(needle)) return el;
+    }
+    return null;
+  }
+  function resolveElement(selector) {
+    if (!selector) return null;
+    if (selector === '@focus') return document.activeElement;
+    if (selector.startsWith('text=')) return findByText(selector.slice(5));
+    return document.querySelector(selector);
+  }
+  switch (action.type) {
+    case 'navigate':
+      if (action.url && /^https?:\/\//.test(action.url)) window.location.href = action.url;
+      break;
+    case 'click': {
+      const el = resolveElement(action.selector);
+      if (el) {
+        el.scrollIntoView({ block: 'center' });
+        el.click();
+      }
+      break;
+    }
+    case 'fill': {
+      const el = resolveElement(action.selector);
+      if (el && !isSensitive(el)) {
+        el.value = action.value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      break;
+    }
+    case 'scroll': {
+      const dy = Number(action.value);
+      if (Number.isFinite(dy)) {
+        window.scrollBy({ top: dy, behavior: 'smooth' });
+      } else {
+        window.scrollTo({ top: action.value === 'bottom' ? document.body.scrollHeight : 0, behavior: 'smooth' });
+      }
+      break;
+    }
+    case 'press_key': {
+      const el = document.activeElement || document.body;
+      const init = { key: action.key, bubbles: true, cancelable: true };
+      el.dispatchEvent(new KeyboardEvent('keydown', init));
+      el.dispatchEvent(new KeyboardEvent('keypress', init));
+      el.dispatchEvent(new KeyboardEvent('keyup', init));
+      break;
+    }
+  }
+  return { success: true };
+}
+
+/**
+ * Exécute un workflow approuvé (S7 amendée) : pas de re-confirmation étape par
+ * étape, mais validation S6 rejouée, sites sensibles vérifiés (S5/F13), arrêt
+ * possible à tout moment. Les étapes à haut risque (achat, paiement,
+ * suppression, envoi) exigent confirmHighRisk à CHAQUE exécution (S7).
+ */
+async function runWorkflow({ id, name, tabId, confirmHighRisk = false }) {
+  const workflows = await getWorkflows();
+  const workflow = id
+    ? workflows.find((w) => w.id === id)
+    : matchWorkflowShortcut(`/${String(name || '')}`, workflows);
+  const policies = await getAdminPolicies();
+  const runCheck = validateWorkflowRun(workflow, { adminLockAuto: policies.lockWorkflowAuto });
+  if (!runCheck.allowed) return { success: false, error: runCheck.reason };
+
+  // S6 rejouée à chaque exécution (les pages et les workflows changent)
+  const stepCheck = validateWorkflowSteps(workflow.steps);
+  if (!stepCheck.valid) return { success: false, error: stepCheck.reason };
+
+  // S7 : haut risque = confirmation explicite à chaque exécution, même approuvé
+  if (!confirmHighRisk && workflow.steps.some((s) => isHighRiskAction(s))) {
+    return {
+      success: false,
+      requireHighRiskConfirm: true,
+      error: 'Ce workflow contient une action à haut risque (achat, paiement, suppression, envoi) : confirmez son exécution dans les options (S7).',
+    };
+  }
+
+  const tab = await chrome.tabs.get(tabId);
+  if (await isSensitiveWithPolicies(tab.url)) return { success: false, error: 'Site sensible - exécution désactivée' };
+
+  workflowStop = false;
+  const results = [];
+  for (const [index, step] of workflow.steps.entries()) {
+    if (workflowStop) return { success: false, error: 'Exécution arrêtée par l\'utilisateur', results };
+    if (step.type === 'navigate' && (await isSensitiveWithPolicies(step.url))) {
+      results.push({ step: index + 1, success: false, error: 'Navigation vers un site sensible bloquée (S5/F13)' });
+      continue;
+    }
+    try {
+      await chrome.scripting.executeScript({ target: { tabId }, func: executeWorkflowStep, args: [step] });
+      results.push({ step: index + 1, success: true });
+    } catch (e) {
+      results.push({ step: index + 1, success: false, error: e.message });
+    }
+    await new Promise((r) => setTimeout(r, 400)); // laisse la page réagir entre les étapes
+  }
+  return { success: true, results };
+}
+
+// ============================================
+// Tâches planifiées (F12, S14, NF7)
+// ============================================
+
+async function getSchedules() {
+  const { schedules = [] } = await chrome.storage.local.get('schedules');
+  return schedules;
+}
+
+async function saveSchedules(schedules) {
+  await chrome.storage.local.set({ schedules });
+}
+
+/**
+ * Exécute une planification (alarme ou « Exécuter maintenant »).
+ * S14 : uniquement des workflows approuvés, avec toutes les validations.
+ * S7 : les workflows à haut risque ne sont JAMAIS exécutés sans confirmation,
+ * donc bloqués ici (personne ne peut confirmer au moment de l'alarme).
+ */
+async function runScheduledWorkflow(scheduleId, tabId = null) {
+  const schedules = await getSchedules();
+  const schedule = schedules.find((s) => s.id === scheduleId);
+  if (!schedule) return { success: false, error: 'Planification introuvable' };
+  if (!schedule.enabled) return { success: false, error: 'Planification désactivée' };
+
+  const workflows = await getWorkflows();
+  const workflow = workflows.find((w) => w.id === schedule.workflowId);
+  const policies = await getAdminPolicies();
+  const check = validateWorkflowRun(workflow, { adminLockAuto: policies.lockWorkflowAuto });
+
+  let status = 'success';
+  let error = null;
+  let result = null;
+
+  if (!check.allowed) {
+    status = 'error'; error = check.reason;
+  } else if (workflow.steps.some((s) => isHighRiskAction(s))) {
+    status = 'error'; error = 'Workflow à haut risque : exécution planifiée interdite sans confirmation (S7)';
+  } else {
+    const targetTabId = tabId || (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.id;
+    if (!targetTabId) {
+      status = 'error'; error = 'Aucun onglet actif : le navigateur doit être ouvert (NF7)';
+    } else {
+      result = await runWorkflow({ id: workflow.id, tabId: targetTabId, confirmHighRisk: false });
+      if (!result.success) { status = 'error'; error = result.error; }
+    }
+  }
+
+  // Journal local borné (NF7) + horodatage de la planification
+  const { scheduleJournal = [] } = await chrome.storage.local.get('scheduleJournal');
+  const entry = journalEntry(scheduleId, schedule.workflowId, status, error);
+  await chrome.storage.local.set({ scheduleJournal: addJournalEntry(scheduleJournal, entry, JOURNAL_MAX) });
+  await saveSchedules(schedules.map((s) => (s.id === scheduleId ? { ...s, lastRun: Date.now() } : s)));
+
+  // Notification après chaque exécution (F12) ; le journal reste la source de vérité
+  try {
+    await chrome.notifications.create(`wf-notif-${Date.now()}`, {
+      type: 'basic',
+      iconUrl: 'icons/icon128.png',
+      title: 'Vibe Browser - Tâche planifiée',
+      message: status === 'success'
+        ? `Workflow « ${workflow.name} » exécuté avec succès.`
+        : `Workflow « ${workflow?.name || schedule.workflowId} » en échec : ${error}`,
+    });
+  } catch { /* notifications indisponibles : le journal reste la source de vérité */ }
+
+  return { success: status === 'success', error, result };
+}
+
+// Déclenchement par chrome.alarms (F12)
+chrome.alarms.onAlarm.addListener((alarm) => {
+  const scheduleId = scheduleIdFromAlarm(alarm.name);
+  if (scheduleId) runScheduledWorkflow(scheduleId).catch((e) => console.error('Erreur tâche planifiée:', e));
+});
+
+// Réactive les alarmes des planifications actives au démarrage du service worker
+async function restoreAlarms() {
+  const schedules = await getSchedules();
+  for (const s of schedules) {
+    if (s.enabled) {
+      try { chrome.alarms.create(alarmName(s.id), { periodInMinutes: s.periodInMinutes }); } catch { /* alarmes indisponibles */ }
+    }
+  }
+}
+restoreAlarms().catch(() => {});
+
+// ============================================
 // Gestion des messages
 // ============================================
 
@@ -996,7 +1256,12 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             sendResponse({ error: 'No tab ID' });
             break;
           }
-          
+
+          // F11 : capture des actions pendant un enregistrement de workflow
+          if (recordingDraft && validateActionBatch(request.actions)) {
+            recordingDraft.steps.push(...request.actions);
+          }
+
           const results = await executeActionBatch(tabId, request.actions);
           sendResponse({ success: true, results });
           break;
@@ -1090,7 +1355,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
           
         // Autres
         case 'IS_SENSITIVE_URL':
-          const isSensitive = isSensitiveUrl(request.url);
+          const isSensitive = await isSensitiveWithPolicies(request.url);
           sendResponse({ success: true, sensitive: isSensitive });
           break;
           
@@ -1111,7 +1376,162 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         case 'GET_SENSITIVE_SITES':
           sendResponse({ success: true, sites: SENSITIVE_SITES });
           break;
-          
+
+        // F11 : Workflows (S7 amendée)
+        case 'WORKFLOW_LIST': {
+          const list = await getWorkflows();
+          sendResponse({ success: true, workflows: list.map((w) => ({ ...w, approved: isWorkflowApproved(w) })) });
+          break;
+        }
+
+        case 'WORKFLOW_APPROVE': {
+          const list = await getWorkflows();
+          const wf = list.find((w) => w.id === request.id);
+          if (!wf) { sendResponse({ error: 'Workflow introuvable' }); break; }
+          await saveWorkflows(list.map((w) => (w.id === request.id ? approveWorkflow(w) : w)));
+          sendResponse({ success: true });
+          break;
+        }
+
+        case 'WORKFLOW_DELETE': {
+          const list = await getWorkflows();
+          await saveWorkflows(list.filter((w) => w.id !== request.id));
+          sendResponse({ success: true });
+          break;
+        }
+
+        case 'WORKFLOW_RENAME': {
+          const list = await getWorkflows();
+          const name = String(request.name || '').trim().slice(0, 80);
+          if (!name) { sendResponse({ error: 'Nom invalide' }); break; }
+          await saveWorkflows(list.map((w) => (w.id === request.id ? { ...w, name, updatedAt: Date.now() } : w)));
+          sendResponse({ success: true });
+          break;
+        }
+
+        case 'WORKFLOW_RUN': {
+          if (!tabId) { sendResponse({ error: 'No tab ID' }); break; }
+          const result = await runWorkflow({
+            id: request.id,
+            name: request.name,
+            tabId,
+            confirmHighRisk: Boolean(request.confirmHighRisk),
+          });
+          sendResponse(result);
+          break;
+        }
+
+        case 'WORKFLOW_STOP':
+          workflowStop = true;
+          sendResponse({ success: true });
+          break;
+
+        case 'WORKFLOW_RECORD_START':
+          recordingDraft = { steps: [] };
+          sendResponse({ success: true });
+          break;
+
+        case 'WORKFLOW_RECORD_STOP': {
+          if (!recordingDraft || recordingDraft.steps.length === 0) {
+            recordingDraft = null;
+            sendResponse({ error: 'Aucune action enregistrée' });
+            break;
+          }
+          const wf = createWorkflow({
+            name: request.name || `Workflow du ${new Date().toLocaleString('fr-FR')}`,
+            steps: recordingDraft.steps,
+            readOnly: Boolean(request.readOnly),
+          });
+          recordingDraft = null;
+          const list = await getWorkflows();
+          list.unshift(wf);
+          await saveWorkflows(list);
+          sendResponse({ success: true, workflow: { ...wf, approved: false } });
+          break;
+        }
+
+        case 'WORKFLOW_RECORD_CANCEL':
+          recordingDraft = null;
+          sendResponse({ success: true });
+          break;
+
+        case 'WORKFLOW_RECORD_STATE':
+          sendResponse({ success: true, recording: Boolean(recordingDraft), steps: recordingDraft?.steps.length || 0 });
+          break;
+
+        // F12 : tâches planifiées (S14)
+        case 'SCHEDULE_SAVE': {
+          const workflows = await getWorkflows();
+          const workflow = workflows.find((w) => w.id === request.workflowId);
+          // S14 : seuls les workflows approuvés sont planifiables
+          const check = validateWorkflowRun(workflow, { adminLockAuto: (await getAdminPolicies()).lockWorkflowAuto });
+          if (!check.allowed) { sendResponse({ error: check.reason }); break; }
+          if (workflow.steps.some((s) => isHighRiskAction(s))) {
+            sendResponse({ error: 'Workflow à haut risque : planification interdite (confirmation impossible à l\'exécution, S7).' });
+            break;
+          }
+          const schedule = createSchedule({ workflowId: request.workflowId, interval: request.interval });
+          const schedules = await getSchedules();
+          schedules.unshift(schedule);
+          await saveSchedules(schedules);
+          try { chrome.alarms.create(alarmName(schedule.id), { periodInMinutes: schedule.periodInMinutes }); } catch { /* alarmes indisponibles */ }
+          sendResponse({ success: true, schedule });
+          break;
+        }
+
+        case 'SCHEDULE_LIST': {
+          const schedules = await getSchedules();
+          const workflows = await getWorkflows();
+          sendResponse({
+            success: true,
+            schedules: schedules.map((s) => ({
+              ...s,
+              workflowName: workflows.find((w) => w.id === s.workflowId)?.name || '(workflow supprimé)',
+            })),
+          });
+          break;
+        }
+
+        case 'SCHEDULE_DELETE': {
+          const schedules = await getSchedules();
+          await saveSchedules(schedules.filter((s) => s.id !== request.id));
+          try { await chrome.alarms.clear(alarmName(request.id)); } catch { /* ignore */ }
+          sendResponse({ success: true });
+          break;
+        }
+
+        case 'SCHEDULE_TOGGLE': {
+          const schedules = await getSchedules();
+          const schedule = schedules.find((s) => s.id === request.id);
+          if (!schedule) { sendResponse({ error: 'Planification introuvable' }); break; }
+          const enabled = Boolean(request.enabled);
+          await saveSchedules(schedules.map((s) => (s.id === request.id ? { ...s, enabled } : s)));
+          try {
+            if (enabled) chrome.alarms.create(alarmName(schedule.id), { periodInMinutes: schedule.periodInMinutes });
+            else await chrome.alarms.clear(alarmName(schedule.id));
+          } catch { /* ignore */ }
+          sendResponse({ success: true });
+          break;
+        }
+
+        case 'SCHEDULE_RUN_NOW': {
+          if (!tabId) { sendResponse({ error: 'No tab ID' }); break; }
+          const result = await runScheduledWorkflow(request.id, tabId);
+          sendResponse(result);
+          break;
+        }
+
+        case 'SCHEDULE_JOURNAL': {
+          const { scheduleJournal = [] } = await chrome.storage.local.get('scheduleJournal');
+          sendResponse({ success: true, journal: scheduleJournal });
+          break;
+        }
+
+        // F13 : stratégies administrateur
+        case 'ADMIN_POLICIES_GET':
+          sendResponse({ success: true, policies: await getAdminPolicies() });
+          break;
+
         default:
           sendResponse({ error: 'Unknown message type' });
       }
@@ -1167,6 +1587,8 @@ chrome.runtime.onConnect.addListener((port) => {
               allowTools: message.mode !== 'question',
               emit: (text) => port.postMessage({ type: 'CHUNK', chunk: text + '\n' }),
               shouldStop: () => agentStop,
+              // F11 : enregistrement des actions rejouables pendant un workflow
+              onRecord: (step) => { if (recordingDraft && step) recordingDraft.steps.push(step); },
             })
               .then((final) => port.postMessage({ type: 'COMPLETE', response: final }))
               .catch((e) => port.postMessage({ type: 'ERROR', error: e.message }));

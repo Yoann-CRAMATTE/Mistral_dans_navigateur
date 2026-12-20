@@ -19,6 +19,10 @@
 | F7 | Compatibilité Chrome 116+ & Edge | ✅ Implémenté |
 | F8 | Mémoire profil chiffrée (AES-GCM) | ✅ Implémenté |
 | F9 | Modèles & publipostage | ✅ Implémenté |
+| F10 | Multi-onglets (5 max par tâche) | ✅ Implémenté (V2) |
+| F11 | Workflows enregistrés / rejouables + raccourcis `/nom` | ✅ Implémenté (V2) |
+| F12 | Tâches planifiées locales (quotidien/hebdo/mensuel) | ✅ Implémenté (V2) |
+| F13 | Stratégies administrateur (chrome.storage.managed) | ✅ Implémenté (V2) |
 
 ---
 
@@ -130,6 +134,19 @@
    - Dans le chat, demandez à appliquer un modèle
    - Le résultat peut être copié dans le presse-papiers ou téléchargé
 
+### Workflows & planification (F11/F12, V2)
+
+1. **Enregistrer** : dans le panneau de chat, cliquez sur ● puis faites agir l'assistant (navigation, clics par texte, saisies, touches, défilements). Recliquez sur ● pour terminer. Les clics par coordonnées ne sont pas enregistrables (non rejouables de façon fiable).
+2. **Approuver** : Options → Workflows → ✓. Toute modification du workflow invalide l'approbation (empreinte de version).
+3. **Exécuter** : tapez `/nom_du_workflow` dans le chat, ou Options → Workflows → ▶. Un workflow approuvé s'exécute sans confirmation à chaque étape, avec validation S6 rejouée et sites sensibles vérifiés.
+4. **Planifier** : Options → Planification (quotidien, hebdo, mensuel). Navigateur ouvert requis ; journal borné (100 entrées) et notification après chaque exécution.
+
+Les workflows à haut risque (achat, paiement, suppression, envoi) demandent une **confirmation explicite à chaque exécution** et ne sont **pas planifiables** (S7/S14). Un workflow « lecture seule » rejette les étapes de modification.
+
+### Multi-onglets (F10, V2)
+
+L'assistant peut travailler sur **5 onglets maximum par tâche** : il liste les onglets avec `list_tabs` puis cible chacun avec le paramètre `tabId`. Chaque onglet est vérifié indépendamment (sites sensibles, stratégies admin).
+
 ---
 
 ## 🛡️ Sécurité & Confidentialité
@@ -167,6 +184,15 @@ Toutes les actions sont validées avant exécution :
 - Lot ≤ 10 actions
 - **Confirmation humaine obligatoire** avant chaque lot (S7)
 
+### Screening anti prompt-injection (S13, V2)
+
+Le contenu des pages est traité comme une **donnée, jamais comme une instruction** :
+- **Règles déterministes locales** : détection des injections classiques (FR/EN) ; chaque action doit correspondre à votre demande originale.
+- **Classification via l'API Mistral** (endpoint de modération) avant que le texte d'une page n'atteigne le modèle.
+- **Fail-closed** : en cas de doute, d'erreur ou de dépassement de délai (2,5 s), le contenu ou l'action est bloqué.
+
+Les actions à haut risque (achat, paiement, suppression, envoi) exigent **toujours** une demande explicite, y compris dans les workflows (S7 amendée) ; elles ne sont **pas planifiables** (S14).
+
 ### 🔐 Chiffrement (S8)
 
 - Le profil est chiffré localement avec **AES-GCM** via WebCrypto
@@ -197,7 +223,9 @@ vibe-browser/
 │   └── icon128.png
 └── src/
     ├── background/
-    │   └── service-worker.js        # Service Worker (coeur de l'extension)
+    │   ├── service-worker.js        # Service Worker (routage, workflows, planification)
+    │   ├── browser-agent.js         # Agent et outils CDP (S13, multi-onglets F10)
+    │   └── local-engine.js          # Moteur local Vibe (hôte natif)
     ├── sidebar/
     │   ├── sidebar.html             # Panneau latéral de chat
     │   ├── sidebar.css
@@ -213,7 +241,13 @@ vibe-browser/
     └── shared/
         ├── messages.js              # Contrats de messages
         ├── sensitive-sites.js       # Liste des sites sensibles
-        └── mistral-client.js        # Client API Mistral
+        ├── mistral-client.js        # Client API Mistral
+        ├── prompt-guard.js          # Screening anti-injection (S13)
+        ├── workflows.js             # Workflows et approbation (F11, S7 amendée)
+        ├── scheduler.js             # Tâches planifiées (F12, S14)
+        ├── admin-policies.js        # Stratégies admin (F13)
+        ├── admin-schema.json        # Schéma des politiques managées (F13)
+        └── tabs.js                  # Multi-onglets (F10)
 ```
 
 ---
@@ -243,6 +277,11 @@ npm run test:actions
 | sensitive-sites.js | ✅ Détection sites, catégories, performance | 100% |
 | encryption | ✅ AES-GCM, chiffrement/déchiffrement | 100% |
 | actions | ✅ Validation S6, S7 | 100% |
+| prompt-guard | ✅ Injection FR/EN, haut risque, fail-closed (S13) | 100% |
+| workflows | ✅ Empreinte, approbation S7, lecture seule, raccourcis (F11) | 100% |
+| scheduler | ✅ Intervalles, alarmes, journal borné (F12, NF7) | 100% |
+| tabs | ✅ Limite de 5 onglets (F10) | 100% |
+| admin-policies | ✅ Allowlist/blocklist, priorité admin, fail-closed (F13) | 100% |
 
 ---
 
@@ -291,7 +330,7 @@ Content Script (injection)
 - **Zéro dépendance runtime** (NF1) : Aucune bibliothèque externe
 - **Manifest V3** : Service Worker module, pas de background page
 - **CSP strict** (S3) : Pas de `eval`, pas de code distant
-- **Permissions minimales** (S2) : `storage`, `scripting`, `tabs`, `activeTab`, `sidePanel`
+- **Permissions minimales** (S2) : `storage`, `scripting`, `tabs`, `activeTab`, `sidePanel` (+ `alarms` et `notifications` pour la planification F12, `nativeMessaging`/`debugger` pour le moteur local et les outils agent)
 
 ---
 
