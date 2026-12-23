@@ -10,12 +10,16 @@
 let chatPort = null;
 let conversationHistory = [];
 let isWaitingForResponse = false;
+let responseTimer = null;
+let pixelCat = null;
+let pixelCatHost = null;
 let currentTabId = null;
 let currentContext = null;
 let currentConversationId = null;
 // Documents de contexte joints aux messages : { name, text }
 let contextDocs = [];
 let currentPermissionId = null;
+let autoScroll = true;
 const MAX_DOC_CHARS = 20000;
 
 function renderContextChips() {
@@ -180,6 +184,7 @@ async function loadUserInitials() {
 
 const elements = {
   chatMessages: document.getElementById('chatMessages'),
+  scrollToBottomBtn: document.getElementById('scrollToBottomBtn'),
   messageInput: document.getElementById('messageInput'),
   sendBtn: document.getElementById('sendBtn'),
   contextChips: document.getElementById('contextChips'),
@@ -188,6 +193,7 @@ const elements = {
   modeSelect: document.getElementById('modeSelect'),
   modelSelect: document.getElementById('modelSelect'),
   loadingIndicator: document.getElementById('loadingIndicator'),
+  stopButton: document.getElementById('stopAgentBtn'),
   connectionStatus: document.getElementById('connectionStatus'),
   usePageBtn: document.getElementById('usePageBtn'),
   clearChatBtn: document.getElementById('clearChatBtn'),
@@ -210,6 +216,123 @@ const elements = {
   permissionAlways: document.getElementById('permissionAlways'),
   permissionNote: document.getElementById('permissionNote'),
 };
+
+function formatResponseDuration(milliseconds) {
+  const tenths = Math.max(0, Math.round(Number(milliseconds) / 100 || 0));
+  const hours = Math.floor(tenths / 36000);
+  if (hours > 0) {
+    const minutes = Math.floor((tenths % 36000) / 600);
+    return `${hours} h ${String(minutes).padStart(2, '0')} min`;
+  }
+  const minutes = Math.floor(tenths / 600);
+  if (minutes > 0) {
+    const remaining = tenths % 600;
+    const seconds = String(Math.floor(remaining / 10)).padStart(2, '0');
+    return `${minutes} min ${seconds},${remaining % 10} s`;
+  }
+  return `${Math.floor(tenths / 10)},${tenths % 10} s`;
+}
+
+function startResponseTimer(messageElement) {
+  if (!messageElement) return null;
+  stopResponseTimer();
+  const content = messageElement.querySelector('.message-content');
+  if (!content) return null;
+
+  const element = document.createElement('span');
+  element.className = 'response-timer running';
+  element.setAttribute('role', 'timer');
+  element.setAttribute('aria-live', 'off');
+  content.appendChild(element);
+
+  const timer = { element, startedAt: Date.now(), intervalId: null };
+  responseTimer = timer;
+  const update = () => {
+    const elapsed = Math.max(0, Date.now() - timer.startedAt);
+    element.textContent = `En cours : ${formatResponseDuration(elapsed)}`;
+  };
+  update();
+  timer.intervalId = setInterval(update, 200);
+  return element;
+}
+
+function stopResponseTimer() {
+  const timer = responseTimer;
+  if (!timer) return null;
+  responseTimer = null;
+  clearInterval(timer.intervalId);
+  const elapsed = Math.max(0, Date.now() - timer.startedAt);
+  const duration = formatResponseDuration(elapsed);
+  timer.element.className = 'response-timer complete';
+  timer.element.textContent = `Temps total : ${duration}`;
+  timer.element.setAttribute('aria-label', `Temps total : ${duration}`);
+  return elapsed;
+}
+
+const PIXEL_CAT_SVG = `
+  <svg class="pixel-cat-svg" viewBox="0 0 16 16" width="32" height="32" shape-rendering="crispEdges" aria-hidden="true">
+    <g fill="#FA500F">
+      <rect x="1" y="8" width="3" height="2"/>
+      <rect x="0" y="6" width="2" height="3"/>
+      <rect x="5" y="1" width="2" height="3"/>
+      <rect x="11" y="1" width="2" height="3"/>
+      <rect x="4" y="10" width="9" height="2"/>
+    </g>
+    <g fill="#FFD800">
+      <rect x="5" y="3" width="8" height="6"/>
+      <rect x="4" y="7" width="9" height="6"/>
+      <rect x="6" y="2" width="1" height="2"/>
+      <rect x="11" y="2" width="1" height="2"/>
+    </g>
+    <g fill="currentColor">
+      <rect x="7" y="5" width="1" height="1"/>
+      <rect x="11" y="5" width="1" height="1"/>
+      <rect class="cat-leg cat-leg-back" x="5" y="13" width="2" height="2"/>
+      <rect class="cat-leg cat-leg-front" x="11" y="13" width="2" height="2"/>
+    </g>
+    <rect x="9" y="7" width="2" height="1" fill="#E10500"/>
+    <rect x="6" y="9" width="2" height="2" fill="#FA500F"/>
+  </svg>
+  <span class="cat-z cat-z-one">Z</span>
+  <span class="cat-z cat-z-two">Z</span>`;
+
+function ensurePixelCat() {
+  if (pixelCat) return pixelCat;
+  pixelCat = document.createElement('div');
+  pixelCat.className = 'pixel-cat sleeping';
+  pixelCat.setAttribute('aria-hidden', 'true');
+  pixelCat.innerHTML = PIXEL_CAT_SVG;
+  return pixelCat;
+}
+
+function movePixelCat(messageElement) {
+  if (!messageElement) return null;
+  const content = messageElement.querySelector('.message-content');
+  if (!content) return null;
+  const cat = ensurePixelCat();
+  if (pixelCatHost && pixelCatHost !== messageElement) {
+    pixelCatHost.classList.remove('cat-host');
+  }
+  pixelCatHost = messageElement;
+  messageElement.classList.add('cat-host');
+  content.appendChild(cat);
+  cat.hidden = false;
+  cat.className = 'pixel-cat walking';
+  return cat;
+}
+
+function sleepPixelCat() {
+  if (!pixelCat) return;
+  pixelCat.className = 'pixel-cat sleeping';
+}
+
+function hidePixelCat() {
+  if (!pixelCat) return;
+  pixelCat.className = 'pixel-cat sleeping';
+  pixelCat.hidden = true;
+  pixelCatHost?.classList.remove('cat-host');
+  pixelCatHost = null;
+}
 
 // ============================================
 // Initialisation
@@ -252,6 +375,7 @@ function connectToChatPort() {
     currentPermissionId = null;
     elements.permissionCard.hidden = true;
     isWaitingForResponse = false;
+    enableInput(true);
     updateLoadingIndicator(false);
   });
 }
@@ -259,6 +383,15 @@ function connectToChatPort() {
 // ============================================
 // Gestion des messages du Service Worker
 // ============================================
+
+function finalizeStoppedResponse(messageElement) {
+  const text = messageElement?.querySelector('.message-text');
+  if (!text) return 'Arrêté.';
+  const displayed = (text.innerText || text.textContent || '').trim();
+  if (displayed.includes('Arrêté.')) return displayed;
+  text.insertAdjacentHTML('beforeend', `${displayed ? '<br>' : ''}Arrêté.`);
+  return displayed ? `${displayed}\nArrêté.` : 'Arrêté.';
+}
 
 function handleChatMessage(message) {
   switch (message.type) {
@@ -279,13 +412,15 @@ function handleChatMessage(message) {
       isWaitingForResponse = false;
       updateLoadingIndicator(false);
       enableInput(true);
-      {
-        conversationHistory.push({
-          role: 'assistant',
-          content: message.response
-        });
-        addReplyActions(elements.chatMessages.querySelector('.message.assistant:last-of-type'));
-      }
+      const assistant = lastMessageOf('assistant');
+      const responseContent = message.response === 'Arrêté.'
+        ? finalizeStoppedResponse(assistant)
+        : message.response;
+      conversationHistory.push({
+        role: 'assistant',
+        content: responseContent
+      });
+      addReplyActions(assistant);
       saveCurrentConversation();
       setConnectionStatus('Connecté', 'ok');
       break;
@@ -328,7 +463,9 @@ function showPermissionRequest(id, request) {
   elements.permissionDeny.textContent = isCookie ? 'Ne pas accepter' : 'Refuser';
   elements.permissionOnce.textContent = isSite
     ? 'Autoriser une fois'
-    : isCookie ? 'Tout accepter une fois' : 'Confirmer cette action';
+    : isCookie
+      ? request.summary ? `Confirmer « ${request.summary} »` : 'Confirmer ce choix de cookies'
+      : 'Confirmer cette action';
   elements.permissionAlways.hidden = !isSite;
   elements.permissionNote.textContent = isSite
     ? 'La règle s’applique au hostname exact. « Une fois » expire avec la session du navigateur.'
@@ -447,6 +584,7 @@ async function closeSettings() {
 function hideHistory() {
   elements.historyPanel.hidden = true;
   elements.chatContainer.hidden = false;
+  forceScrollToBottom();
 }
 
 async function showHistory() {
@@ -492,17 +630,30 @@ async function showHistory() {
 }
 
 function openConversation(conversation) {
+  const wasWaiting = isWaitingForResponse;
+  stopResponseTimer();
+  isWaitingForResponse = false;
+  enableInput(true);
+  hidePermissionCard();
+  if (wasWaiting && chatPort) chatPort.postMessage({ type: 'END' });
   currentConversationId = conversation.id;
   conversationHistory = [...conversation.messages];
   elements.chatMessages.innerHTML = '';
   for (const message of conversation.messages) {
     appendMessage(message.role, message.content);
-    const element = elements.chatMessages.querySelector(`.message.${message.role}:last-of-type`);
+    const element = lastMessageOf(message.role);
     if (message.role === 'user') {
       addQuestionActions(element);
     } else {
       addReplyActions(element);
     }
+  }
+  const lastAssistant = lastMessageOf('assistant');
+  if (lastAssistant) {
+    movePixelCat(lastAssistant);
+    sleepPixelCat();
+  } else {
+    hidePixelCat();
   }
   hideHistory();
 }
@@ -614,6 +765,13 @@ async function deleteConversation(id) {
 
 // Attente de la réponse : une bulle Vibe vide, logo qui tourne, en attendant le premier morceau
 function updateLoadingIndicator(show) {
+  if (!show) {
+    stopResponseTimer();
+    sleepPixelCat();
+    const stopBtn = elements.stopButton;
+    elements.loadingIndicator.appendChild(stopBtn);
+    stopBtn.hidden = true;
+  }
   elements.loadingIndicator.classList.remove('active');
   if (show) {
     showPendingReply();
@@ -624,23 +782,21 @@ function updateLoadingIndicator(show) {
 
 function showPendingReply() {
   appendMessage('assistant', '', false);
-  const message = elements.chatMessages.querySelector('.message.assistant:last-of-type');
+  const message = lastMessageOf('assistant');
   message.classList.add('pending');
   const pending = document.createElement('span');
   pending.className = 'reply-pending';
   pending.textContent = 'Vibe écrit...';
   message.querySelector('.message-text').appendChild(pending);
-  const stopBtn = document.getElementById('stopAgentBtn');
-  pending.appendChild(stopBtn);
+  const stopBtn = elements.stopButton;
+  message.querySelector('.message-text').appendChild(stopBtn);
   stopBtn.hidden = false;
+  movePixelCat(message);
   scrollToBottom();
 }
 
-// Retire l'attente de la bulle ; le bouton Arrêter retourne dans la barre cachée
+// Retire le texte d'attente sans masquer Stop pendant le streaming
 function clearPendingReply() {
-  const stopBtn = document.getElementById('stopAgentBtn');
-  elements.loadingIndicator.appendChild(stopBtn);
-  stopBtn.hidden = true;
   document.querySelectorAll('.reply-pending').forEach(el => el.remove());
   document.querySelectorAll('.message.pending').forEach(el => el.classList.remove('pending'));
 }
@@ -674,7 +830,7 @@ function appendMessage(role, content, isStreaming = false) {
     welcomeMessage.remove();
   }
   
-  let messageElement = elements.chatMessages.querySelector(`.message.${role}:last-of-type`);
+  let messageElement = lastMessageOf(role);
   
   if (!messageElement || !isStreaming) {
     messageElement = document.createElement('div');
@@ -718,7 +874,7 @@ function appendMessage(role, content, isStreaming = false) {
     // Le premier morceau remplace l'attente de la bulle
     clearPendingReply();
     // Ajouter le chunk
-    textDiv.innerHTML += formatMessageContent(content);
+    textDiv.insertAdjacentHTML('beforeend', formatMessageContent(content));
   } else {
     textDiv.innerHTML = formatMessageContent(content);
   }
@@ -775,8 +931,23 @@ function showErrorMessage(error, link = null) {
   scrollToBottom();
 }
 
-function scrollToBottom() {
+function handleChatScroll() {
+  const distance = elements.chatMessages.scrollHeight
+    - elements.chatMessages.scrollTop
+    - elements.chatMessages.clientHeight;
+  autoScroll = distance <= 4;
+  elements.scrollToBottomBtn.hidden = autoScroll;
+}
+
+function forceScrollToBottom() {
+  autoScroll = true;
   elements.chatMessages.scrollTop = elements.chatMessages.scrollHeight;
+  handleChatScroll();
+}
+
+function scrollToBottom() {
+  if (!autoScroll) return;
+  forceScrollToBottom();
 }
 
 // ============================================
@@ -844,7 +1015,7 @@ async function sendMessage() {
 
   // Afficher le message de l'utilisateur
   appendMessage('user', message);
-  addQuestionActions(elements.chatMessages.querySelector('.message.user:last-of-type'));
+  addQuestionActions(lastMessageOf('user'));
 
   // Réinitialiser l'input
   elements.messageInput.value = '';
@@ -854,6 +1025,7 @@ async function sendMessage() {
   enableInput(false);
   isWaitingForResponse = true;
   updateLoadingIndicator(true);
+  startResponseTimer(lastMessageOf('assistant'));
   
   try {
     // Envoyer le message via le port de chat
@@ -861,6 +1033,7 @@ async function sendMessage() {
       chatPort.postMessage({
         type: 'MESSAGE',
         content: message,
+        conversationId: currentConversationId,
         context: currentContext,
         history: conversationHistory.slice(-10),
         mode: elements.modeSelect.value,
@@ -978,7 +1151,9 @@ function setupEventListeners() {
   document.getElementById('openOptionsBtn').addEventListener('click', openSettings);
 
   // Arrêter la tâche en cours
-  document.getElementById('stopAgentBtn').addEventListener('click', () => {
+  elements.stopButton.addEventListener('click', () => {
+    stopResponseTimer();
+    hidePermissionCard();
     if (chatPort) chatPort.postMessage({ type: 'STOP' });
   });
 
@@ -1025,6 +1200,10 @@ function setupEventListeners() {
   // Utiliser la page comme contexte
   elements.usePageBtn.addEventListener('click', usePageContext);
 
+  // Lecture du fil : ne pas arracher le scroll si l'utilisateur remonte
+  elements.chatMessages.addEventListener('scroll', handleChatScroll, { passive: true });
+  elements.scrollToBottomBtn.addEventListener('click', forceScrollToBottom);
+
   // Historique : bascule entre la liste et la conversation
   elements.historyBtn.addEventListener('click', () => {
     if (elements.historyPanel.hidden) {
@@ -1037,6 +1216,11 @@ function setupEventListeners() {
   // Nouvelle conversation
   // Pas de confirm() : il ne s'affiche pas toujours dans le panneau, et chaque discussion est déjà dans l'historique
   elements.clearChatBtn.addEventListener('click', () => {
+      stopResponseTimer();
+      isWaitingForResponse = false;
+      enableInput(true);
+      hidePermissionCard();
+      hidePixelCat();
       elements.chatMessages.innerHTML = '';
       conversationHistory = [];
       currentConversationId = null;

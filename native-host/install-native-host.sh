@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installe l'hôte natif Vibe Browser pour Chrome et Edge (macOS, prototype).
+# Installe l'hôte natif Vibe Browser pour Chrome, Edge et Brave (macOS, prototype).
 # Usage : ./install-native-host.sh <ID_DE_L_EXTENSION>
 # L'identifiant est affiché dans chrome://extensions une fois l'extension chargée (mode développeur).
 set -euo pipefail
@@ -36,5 +36,5 @@ for BASE in "$HOME/Library/Application Support/Google/Chrome" "$HOME/Library/App
     INSTALLED=1
   fi
 done
-[ "$INSTALLED" -eq 1 ] || { echo "Ni Chrome ni Edge trouvés." >&2; exit 1; }
-echo "Terminé. Redémarrez Chrome ou Edge avant de tester."
+[ "$INSTALLED" -eq 1 ] || { echo "Ni Chrome, ni Edge, ni Brave trouvés." >&2; exit 1; }
+echo "Terminé. Redémarrez le navigateur (Chrome, Edge ou Brave) avant de tester."

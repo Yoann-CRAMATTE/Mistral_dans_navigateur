@@ -27,6 +27,9 @@ function createChatPort() {
         }
       });
     },
+    async emit(message) {
+      for (const listener of messageListeners) await listener(message);
+    },
   };
   return port;
 }
@@ -197,5 +200,56 @@ describe('Service worker - lots d’actions', () => {
     assert.strictEqual(response.success, true);
     const installations = borderCalls().filter((call) => call.source.includes('installWorkBorder'));
     assert.ok(installations.length >= 2);
+  });
+});
+
+describe('Service worker - moteur local', () => {
+  it('restaure le contexte au premier message sans le dupliquer ensuite', async () => {
+    current.stores.local.engine = 'local';
+    const sent = [];
+    const nativeListeners = [];
+    const nativePort = {
+      postMessage: (message) => sent.push(message),
+      onMessage: { addListener: (listener) => nativeListeners.push(listener) },
+      onDisconnect: { addListener() {} },
+      emit(message) {
+        const turnId = [...sent].reverse().find((item) => item.type === 'prompt')?.turnId;
+        for (const listener of nativeListeners) listener({ ...message, turnId: message.turnId ?? turnId });
+      },
+    };
+    globalThis.chrome.runtime.connectNative = () => nativePort;
+    const history = [
+      { role: 'user', content: 'Compare les pneus 205/55 R16' },
+      { role: 'assistant', content: 'Le Lanvigator est à 49,10 €' },
+    ];
+
+    await current.port.emit({
+      type: 'MESSAGE',
+      conversationId: 'A',
+      content: 'Ouvre un nouvel onglet pour chaque nouveau site',
+      history,
+      documents: [{ name: 'recherche.txt', text: 'Sites à comparer' }],
+    });
+    nativePort.emit({ type: 'done' });
+    await current.port.emit({ type: 'MESSAGE', conversationId: 'A', content: 'Liste les onglets', history, documents: [] });
+    nativePort.emit({ type: 'done' });
+    await current.port.emit({
+      type: 'MESSAGE',
+      conversationId: 'B',
+      content: 'Résume cette discussion',
+      history: [{ role: 'user', content: 'Recherche précédente B' }],
+      documents: [],
+    });
+
+    assert.strictEqual(sent.length, 3);
+    assert.strictEqual(sent[0].type, 'prompt');
+    assert.match(sent[0].text, /\[Utilisateur\]\nCompare les pneus 205\/55 R16/);
+    assert.match(sent[0].text, /\[Assistant\]\nLe Lanvigator est à 49,10 €/);
+    assert.match(sent[0].text, /--- Document : recherche\.txt ---\nSites à comparer/);
+    assert.match(sent[0].text, /Ouvre un nouvel onglet pour chaque nouveau site/);
+    assert.doesNotMatch(sent[1].text, /Compare les pneus/);
+    assert.match(sent[1].text, /Liste les onglets/);
+    assert.match(sent[2].text, /Recherche précédente B/);
+    assert.doesNotMatch(sent[2].text, /Compare les pneus/);
   });
 });

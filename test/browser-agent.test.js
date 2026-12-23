@@ -59,6 +59,27 @@ describe('Agent navigateur - nouvel onglet et recherche depuis un site sensible'
     assert.strictEqual(contentReadCalls(calls).length, 0);
     assert.match(result.text, /Ouverture/);
   });
+
+  it('respecte un nouvel onglet par site même si le modèle choisit navigate', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://github.com/', active: true }]);
+    const ctx = createToolContext({ originalTask: 'Ouvre un nouvel onglet pour chaque nouveau site' });
+
+    await runTool('navigate', { url: 'https://one.example/' }, ctx);
+    await runTool('navigate', { url: 'https://two.example/' }, ctx);
+
+    assert.deepStrictEqual(calls.create.map((call) => call.url), ['https://one.example/', 'https://two.example/']);
+    assert.strictEqual(calls.update.length, 0);
+  });
+
+  it('ne force pas un nouvel onglet quand la demande l’interdit', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://github.com/', active: true }]);
+    const ctx = createToolContext({ originalTask: 'N’ouvre pas de nouvel onglet pour chaque site' });
+
+    await runTool('navigate', { url: 'https://one.example/' }, ctx);
+
+    assert.strictEqual(calls.create.length, 0);
+    assert.strictEqual(calls.update.length, 1);
+  });
 });
 
 describe('Agent navigateur - autorisation par site', () => {
@@ -344,6 +365,47 @@ describe('Agent navigateur - cookies', () => {
     assert.strictEqual(calls.cdp.length, 0);
   });
 
+  it('bloque la lecture derrière une bannière initiale ambiguë comme OK', async () => {
+    const { calls } = installBrowserMock([{
+      id: 1,
+      url: 'https://www.amazon.fr/produit',
+      active: true,
+      consentLabels: ['OK'],
+    }]);
+    const requests = [];
+    const ctx = createToolContext({
+      originalTask: 'Lis la page',
+      requestPermission: async (request) => {
+        requests.push(request);
+        return { approved: false };
+      },
+    });
+
+    const result = await runTool('get_page_text', {}, ctx);
+
+    assert.strictEqual(result.requiresApproval, true);
+    assert.strictEqual(requests.length, 1);
+    assert.strictEqual(requests[0].kind, 'cookie');
+    assert.strictEqual(requests[0].summary, 'OK');
+    assert.strictEqual(contentReadCalls(calls).length, 0);
+  });
+
+  it('bloque la lecture si la bannière reste visible après le refus', async () => {
+    const { calls } = installBrowserMock([{
+      id: 1,
+      url: 'https://www.amazon.fr/produit',
+      active: true,
+      consentLabels: ['Tout refuser'],
+      consentLabelsByStep: [['Tout refuser']],
+    }], { persistentConsent: true });
+    const ctx = createToolContext({ originalTask: 'Lis la page' });
+
+    const result = await runTool('get_page_text', {}, ctx);
+
+    assert.strictEqual(result.requiresApproval, true);
+    assert.strictEqual(contentReadCalls(calls).length, 0);
+  });
+
   it('revérifie les cookies si la bannière apparaît après le premier scan', async () => {
     const { calls } = installBrowserMock([{
       id: 1,
@@ -359,6 +421,89 @@ describe('Agent navigateur - cookies', () => {
     const targetCalls = calls.scripting.filter((call) => call.source.includes('findConsentTarget'));
     assert.strictEqual(targetCalls.length, 1);
     assert.strictEqual(targetCalls[0].args[0], 'Tout refuser');
+  });
+});
+
+describe('Agent navigateur - pop-ups parasites', () => {
+  it('ferme une pop-in sûre avant de lire la page', async () => {
+    const { calls } = installBrowserMock([{
+      id: 1,
+      url: 'https://www.amazon.fr/produit',
+      active: true,
+      popupLabels: ['Non merci'],
+    }]);
+    const ctx = createToolContext({ originalTask: 'Lis la page' });
+
+    const result = await runTool('get_page_text', {}, ctx);
+
+    assert.strictEqual(result.text, 'Page ordinaire');
+    assert.ok(calls.scripting.some((call) => call.source.includes('findPopupTarget')));
+    assert.strictEqual(calls.cdp.length, 2);
+  });
+
+  it('demande un arbitrage pour une pop-up sans fermeture sûre', async () => {
+    const { calls } = installBrowserMock([{
+      id: 1,
+      url: 'https://www.amazon.fr/produit',
+      active: true,
+      popupLabels: ['S’abonner'],
+    }]);
+    const requests = [];
+    const ctx = createToolContext({
+      originalTask: 'Lis la page',
+      requestPermission: async (request) => {
+        requests.push(request);
+        return { approved: false };
+      },
+    });
+
+    const result = await runTool('get_page_text', {}, ctx);
+
+    assert.strictEqual(result.requiresApproval, true);
+    assert.strictEqual(requests.length, 1);
+    assert.strictEqual(requests[0].kind, 'popup');
+    assert.strictEqual(contentReadCalls(calls).length, 0);
+  });
+
+  it('ferme une pop-up dans une iframe avec un clic DOM ciblé', async () => {
+    const { calls } = installBrowserMock([{
+      id: 1,
+      url: 'https://www.amazon.fr/produit',
+      active: true,
+      popupFrames: [{
+        frameId: 7,
+        roots: [{
+          id: 'r7',
+          candidates: [{ key: 'c7', label: 'Fermer', text: 'Fermer', className: '', id: '', testId: '' }],
+        }],
+      }],
+    }]);
+    const ctx = createToolContext({ originalTask: 'Lis la page' });
+
+    const result = await runTool('get_page_text', {}, ctx);
+
+    assert.strictEqual(result.text, 'Page ordinaire');
+    const domCall = calls.scripting.find((call) => call.source.includes('clickPopupDom'));
+    assert.ok(domCall);
+    assert.deepStrictEqual(domCall.frameIds, [7]);
+  });
+
+  it('bloque la lecture si la pop-up reste visible après la fermeture', async () => {
+    const { calls } = installBrowserMock([{
+      id: 1,
+      url: 'https://www.amazon.fr/produit',
+      active: true,
+      popupLabels: ['Fermer'],
+    }], { persistentConsent: true });
+    const ctx = createToolContext({
+      originalTask: 'Lis la page',
+      requestPermission: async () => ({ approved: false }),
+    });
+
+    const result = await runTool('get_page_text', {}, ctx);
+
+    assert.strictEqual(result.requiresApproval, true);
+    assert.strictEqual(contentReadCalls(calls).length, 0);
   });
 });
 

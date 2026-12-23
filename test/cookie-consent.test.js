@@ -129,17 +129,16 @@ describe('Gestion automatique des cookies', () => {
 
   it('détecte le refus dans une iframe et cible la bonne frame', async () => {
     const calls = [];
+    let frames = [
+      { frameId: 0, result: { labels: ['Tout accepter'], toggles: [] } },
+      { frameId: 7, result: { labels: ['Tout refuser'], toggles: [] } },
+    ];
     globalThis.chrome = {
       scripting: {
         async executeScript(request) {
           calls.push(request);
           const source = request.func.toString();
-          if (source.includes('collectConsentCandidates')) {
-            return [
-              { frameId: 0, result: { labels: ['Tout accepter'], toggles: [] } },
-              { frameId: 7, result: { labels: ['Tout refuser'], toggles: [] } },
-            ];
-          }
+          if (source.includes('collectConsentCandidates')) return frames;
           if (source.includes('findConsentTarget')) {
             return [{ frameId: 7, result: { found: true, x: 15, y: 25, label: request.args[0] } }];
           }
@@ -150,7 +149,10 @@ describe('Gestion automatique des cookies', () => {
     const clicks = [];
 
     const result = await handleCookieConsent(1, {
-      onClick: async (target) => clicks.push(target),
+      onClick: async (target) => {
+        clicks.push(target);
+        frames = [];
+      },
     });
 
     assert.strictEqual(result.kind, 'reject');
@@ -159,6 +161,53 @@ describe('Gestion automatique des cookies', () => {
     assert.strictEqual(collectCall.allFrames, true);
     const targetCall = calls.find((call) => call.func.toString().includes('findConsentTarget'));
     assert.deepStrictEqual(targetCall.target.frameIds, [7]);
+  });
+
+  it('valide puis ferme une bannière encore visible après le refus', async () => {
+    installConsentMock([
+      { labels: ['Tout accepter', 'Tout refuser'], toggles: [] },
+      { labels: ['Tout refuser', 'Valider'], toggles: [] },
+      { labels: ['Fermer'], toggles: [] },
+      { labels: [], toggles: [] },
+    ]);
+    const clicks = [];
+
+    const result = await handleCookieConsent(1, {
+      onClick: async (target) => clicks.push(target),
+    });
+
+    assert.strictEqual(result.closed, true);
+    assert.deepStrictEqual(clicks.map((click) => click.label), ['Tout refuser', 'Valider', 'Fermer']);
+  });
+
+  it('privilégie la validation puis ferme si les deux actions restent visibles', async () => {
+    installConsentMock([
+      { labels: ['Tout refuser'], toggles: [] },
+      { labels: ['Fermer', 'Valider'], toggles: [] },
+      { labels: ['Fermer', 'Valider'], toggles: [] },
+      { labels: [], toggles: [] },
+    ]);
+    const clicks = [];
+
+    const result = await handleCookieConsent(1, {
+      onClick: async (target) => clicks.push(target),
+    });
+
+    assert.strictEqual(result.closed, true);
+    assert.deepStrictEqual(clicks.map((click) => click.label), ['Tout refuser', 'Valider', 'Fermer']);
+  });
+
+  it('demande un arbitrage si la bannière reste visible sans action de fermeture sûre', async () => {
+    installConsentMock(Array.from({ length: 9 }, () => ({ labels: ['Tout refuser'], toggles: [] })));
+    const clicks = [];
+
+    const result = await handleCookieConsent(1, {
+      onClick: async (target) => clicks.push(target),
+    });
+
+    assert.strictEqual(result.kind, 'ask');
+    assert.strictEqual(result.requiresApproval, true);
+    assert.deepStrictEqual(clicks.map((click) => click.label), ['Tout refuser']);
   });
 
   it('ne fait rien sans bannière détectée', async () => {

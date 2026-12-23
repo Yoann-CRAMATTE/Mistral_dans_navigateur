@@ -1,6 +1,6 @@
 # Vibe Browser - Extension Chrome/Edge avec assistant Mistral
 
-> **Statut** : V2.0 avec additifs « navigation et permissions », « cookies et recherches multi-sources » et « indicateurs visuels » implémentés — 240 tests automatisés verts ; recette manuelle Chrome/Edge à effectuer
+> **Statut** : V2.0 avec additifs « navigation et permissions », « cookies, pop-ups et recherches multi-sources » et « indicateurs visuels » implémentés — 305 tests automatisés verts ; recette manuelle Chrome/Edge à effectuer
 
 **Vibe Browser** est une extension de navigateur (Manifest V3) inspirée des fonctionnalités publiques de *Claude for Chrome*, connectée à l'**API Mistral**. Elle permet de discuter avec un modèle Mistral en streaming, de lire la page active, de faire agir l'assistant sur la page sous contrôle utilisateur, de mémoriser un profil chiffré pour pré-remplir des formulaires, et de générer des documents à partir de modèles personnels.
 
@@ -23,7 +23,7 @@
 | F11 | Workflows enregistrés / rejouables + raccourcis `/nom` | ✅ Implémenté (V2) |
 | F12 | Tâches planifiées locales (quotidien/hebdo/mensuel) | ✅ Implémenté (V2) |
 | F13 | Stratégies administrateur (chrome.storage.managed) | ✅ Implémenté (V2) |
-| F14 | Consentement cookies automatique, y compris dans les iframes | Implémenté |
+| F14 | Consentement cookies et fermeture des pop-ups automatiques, y compris dans les iframes | Implémenté |
 | F15 | Recherches multi-sources séquentielles avec tableau comparatif | Implémenté |
 | F16 | Curseur orange et bordure de travail | Implémenté |
 
@@ -109,6 +109,10 @@
    - Commande, paiement, envoi ou suppression : **une confirmation séparée est demandée au moment de l'action**, même si tu l'avais déjà mentionnée.
    - Site sensible : une carte permet d'autoriser une fois, toujours, ou de refuser.
 
+À la réouverture d'une conversation, le fil revient automatiquement tout en bas, sur le dernier message. Si vous remontez pendant la lecture, un petit bouton rond avec une flèche vers le bas apparaît dans la discussion ; un clic ramène tout le fil en bas. Tant que vous lisez plus haut, les nouveaux messages ne forcent pas le scroll automatique.
+
+Pendant une demande, la bulle Vibe affiche « Vibe écrit… », le bouton Stop, l'heure d'envoi et un chronomètre discret : `En cours : 1,3 s`, actualisé cinq fois par seconde sans forcer le scroll. À la réponse finale, le chronomètre s'arrête et affiche `Temps total : 4,2 s`. Il s'arrête également sur erreur, arrêt manuel, changement de conversation ou déconnexion. Un chat pixel se déplace au-dessus de la bulle pendant l'attente, puis s'assoit à droite avec des Z ; il rejoint la nouvelle bulle à la demande suivante. Le mode « réduire les animations » fige ces déplacements. Le bouton Stop reste visible et cliquable pendant tout le streaming : il abandonne la requête Mistral ou annule la session de l'hôte local, y compris pendant une confirmation ou le chargement des réglages. La bulle et l'historique reçoivent le même texte final `Arrêté.`, avec ou sans fragment. Chaque tour porte un identifiant `turnId` propagé de la sidebar à l'hôte natif : les chunks, fins et résultats d'outils d'un tour ancien sont ignorés. Stop répond immédiatement `Arrêté.` à l'hôte, mais un outil déjà en vol termine sa promise ; un outil en transit pendant l'annulation est acquitté `Arrêté.` sans être exécuté, pour débloquer l'appel MCP côté hôte ; tout nouvel envoi est refusé (« Réessayez ») tant qu'il peut encore utiliser le contexte partagé, même après une déconnexion qui réinitialise l'état local. Limite assumée : un clic ou une navigation déjà commencé peut finir ses effets, il n'est pas annulé rétroactivement. Une nouvelle conversation envoie `END`, réactive la saisie et invalide l'ancienne tâche, comme une déconnexion.
+
 ### Remplissage de Formulaires (F8)
 
 1. **Configurer votre profil** :
@@ -150,15 +154,21 @@ Les workflows à haut risque (commande, paiement, suppression, envoi) demandent 
 
 ### Multi-onglets et recherches multi-sources (F10/F15, V2)
 
-L'assistant peut travailler sur **5 onglets maximum par tâche** : il liste les onglets avec `list_tabs` puis cible chacun avec le paramètre `tabId`. Il peut aussi utiliser `open_tab` pour ouvrir une adresse dans un nouvel onglet et `search_web` pour lancer une recherche Bing, Google ou DuckDuckGo, **sans lire l'onglet source**. Pour `navigate`, c'est l'URL de destination qui est évaluée : on peut donc quitter GitHub ou une banque pour aller sur Bing sans lire la page d'origine.
+L'assistant peut travailler sur **5 onglets maximum par tâche** : il liste les onglets avec `list_tabs` puis cible chacun avec le paramètre `tabId`. Il peut aussi utiliser `open_tab` pour ouvrir une adresse dans un nouvel onglet et `search_web` pour lancer une recherche Bing, Google ou DuckDuckGo, **sans lire l'onglet source**. Pour `navigate`, c'est l'URL de destination qui est évaluée : on peut donc quitter GitHub ou une banque pour aller sur Bing sans lire la page d'origine. Si la demande impose **un nouvel onglet pour chaque site**, même un appel `navigate` du modèle est converti en ouverture de nouvel onglet ; une interdiction explicite de nouvel onglet reste respectée.
 
-L'outil `research_sources` accepte une requête `{{query}}` et **1 à 5 URLs HTTP(S)**. Il ouvre les sources séquentiellement, traite leurs cookies avant chaque lecture, laisse les onglets ouverts et retourne leurs textes au modèle pour produire un tableau comparatif. Chaque source reste soumise aux règles d'accès et au screening S13.
+L'outil `research_sources` accepte une requête `{{query}}` et **1 à 5 URLs HTTP(S)**. Il ouvre les sources séquentiellement, traite leurs cookies et leurs pop-ups avant chaque lecture, laisse les onglets ouverts et retourne leurs textes au modèle pour produire un tableau comparatif. Chaque source reste soumise aux règles d'accès et au screening S13.
+
+Le moteur local expose également `open_tab` et `list_tabs` via son serveur MCP. Au premier message d'une session ou lors d'un changement de conversation, les 10 derniers échanges et les documents sont transmis comme contexte, avec un étiquetage qui les distingue de la nouvelle instruction. Les messages suivants utilisent la session Vibe existante sans dupliquer l'historique.
 
 Exemples : « depuis cet onglet GitHub, cherche “chapeau melon” sur Bing » ou « compare les pneus 205 55 R16 sur trois fournisseurs et mets les meilleurs rapports qualité-prix dans un tableau ».
 
-### Cookies et indicateurs visuels (F14/F16)
+### Cookies, pop-ups et indicateurs visuels (F14/F16)
 
 Avant une lecture, une action, une navigation ou l'ouverture d'une source, l'assistant recherche les bannières de consentement dans la page et ses iframes. Il clique sur **Tout refuser** ; à défaut, il ouvre les paramètres, désactive les options non essentielles déjà actives et enregistre uniquement le minimum essentiel. Si seul **Tout accepter** est proposé, il s'arrête et demande un arbitrage explicite dans le panneau, sans mémoriser une autorisation permanente. Une bannière apparue après le premier scan est revérifiée.
+
+Après un choix, la disparition de la bannière est vérifiée avant de mémoriser le traitement. L'assistant privilégie **Valider** puis **Fermer**, sans répéter une action déjà tentée. Si la bannière reste visible ou si son libellé initial est ambigu (« OK », par exemple), la lecture est bloquée et le panneau demande de confirmer le libellé réel, sans le présenter comme une acceptation globale.
+
+Après le consentement, l'assistant détecte les dialogues, modales et pop-ups positionnées visibles, y compris dans les iframes, tout en excluant le contenu statique ordinaire. Il clique uniquement sur une fermeture ou un refus explicite : « Fermer », « Non merci », « Plus tard », « Refuser », « Bloquer » ou une icône de fermeture. « OK », « Got it », « S’abonner », « Autoriser », une acceptation des conditions ou de l’âge et les libellés combinés comme « Fermer et tout accepter » demandent ton arbitrage. Une suppression ou une désinscription n'est jamais cliquée automatiquement. Après chaque essai, la disparition est revérifiée ; au bout de 8 contrôles, une pop-up encore visible bloque la lecture ou l'action au lieu d'être déclarée fermée.
 
 Pendant les clics, un curseur orange `#FA500F` de **48 px** rend le déplacement visible. Une bordure orange de **4 px** entoure l'onglet traité pendant toute la tâche, le suit lors d'un changement d'onglet et est réinstallée après une navigation. Elle est retirée à la fin, en cas d'erreur, d'arrêt ou de déconnexion.
 
@@ -248,7 +258,7 @@ vibe-browser/
     ├── background/
     │   ├── service-worker.js        # Service Worker (routage, workflows, planification)
     │   ├── browser-agent.js         # Agent et outils CDP (S13, multi-onglets F10)
-    │   ├── cookie-consent.js        # Détection et clics de consentement, iframes comprises
+    │   ├── cookie-consent.js        # Consentement et fermetures de pop-ups, iframes comprises
     │   ├── work-indicator.js        # Curseur orange et bordure de travail
     │   └── local-engine.js          # Moteur local Vibe (hôte natif)
     ├── sidebar/
@@ -271,7 +281,7 @@ vibe-browser/
         ├── navigation.js            # URL HTTP(S) et moteurs de recherche
         ├── site-access.js           # Accès par site et règles once/always
         ├── action-policy.js         # Panier, commande et actions engageantes (S7)
-        ├── cookie-policy.js         # Refus, essentiel, paramètres et arbitrage cookies
+        ├── cookie-policy.js         # Refus, essentiel, fermetures sûres et arbitrages
         ├── permission-broker.js     # Arbitrage utilisateur avec timeout/disconnect
         ├── sensitive-sites.js       # Catégories nécessitant une autorisation
         ├── mistral-client.js        # Client API Mistral
@@ -303,7 +313,7 @@ npm run test:actions
 
 ### Tests implémentés
 
-État vérifié : **240 tests sur 240 passent** avec `node --test test/*.test.js`. La syntaxe de tous les JS/MJS, les JSON, les identifiants HTML, les références locales, le CSS et `git diff --check` sont également validés. Il s'agit de tests unitaires et d'intégration simulés, pas d'une mesure de couverture ni de la recette Chrome/Edge réelle.
+État vérifié : **305 tests sur 305 passent** avec `npm run test:all`. La syntaxe des 53 fichiers JS/MJS, les JSON, les identifiants HTML, les références locales, le CSS et `git diff --check` sont également validés. Il s'agit de tests unitaires, d'intégration simulée et d'une recette Chrome headless sur une fixture DOM, pas d'une mesure de couverture ni de la recette complète sur les sites réels dans Chrome/Edge.
 
 | Module | Tests | Couverture |
 |--------|-------|------------|
@@ -319,16 +329,26 @@ npm run test:actions
 | admin-policies | ✅ Allowlist/blocklist, priorité admin, fail-closed (F13) | 100% |
 | navigation / action-policy | URL et recherches, panier/commande, libellés ambigus, risque conservé | Tests dédiés |
 | site-access / permission-broker | Hostname exact, once/always, admin, timeout/disconnect | Tests dédiés |
-| browser-agent | Nouvel onglet, recherche, destination, panier, libellé réel, moteur local, cookies, `research_sources`, curseur et bordure | Tests avec Chrome simulé |
-| cookie-policy / cookie-consent | Refus, essentiel, paramètres, toggles, arbitrage, bannière tardive et iframes | Tests unitaires et avec Chrome simulé |
+| browser-agent | Nouvel onglet par site et interdiction explicite, recherche, destination, panier, libellé réel, moteur local, cookies, `research_sources`, curseur et bordure | Tests avec Chrome simulé |
+| cookie-policy / cookie-consent | Refus, essentiel, paramètres, toggles, arbitrage, validation puis fermeture, bannière persistante ou ambiguë, bannière tardive et iframes | Tests unitaires et avec Chrome simulé |
+| Politique et fermeture des pop-ups | Fermetures/refus sûrs, icônes, actions ambiguës ou dangereuses, iframes, persistance et exclusion du contenu statique | Tests unitaires, avec Chrome simulé et Chrome headless réel |
 | work-indicator | Curseur 48 px, bordure, changement d'onglet et nettoyage | Tests avec Chrome simulé |
-| service-worker | Refus/approbation des workflows et lots d'actions, bordure après navigation via faux port de chat | Tests d'intégration |
+| service-worker | Workflows, lots d'actions et restauration du contexte local sans duplication ni mélange de conversations | Tests d'intégration |
+| stop | Abandon Mistral par `AbortController`, `cancel` local par tour (`turnId`), arrêt pendant les réglages ou une permission, outils en vol sérialisés, reset à la déconnexion, fin `Arrêté.` et ignorance des messages tardifs | Tests d'intégration et clic Chrome réel après streaming |
+| local-engine | Sérialisation pendant `cancelPending`, blocage temporaire d'un nouvel envoi puis reprise sur `done`/`error`, outils en vol invalidés par génération et réinitialisation sur déconnexion | Tests de courses sur le vrai moteur avec port natif simulé |
+| native-host-cancel | `cancel` avant ou pendant `newSession`, y compris dans le même paquet que `prompt`, sans envoi du prompt annulé et avec réinitialisation du drapeau | Tests du processus hôte avec faux serveur ACP |
+| browser-mcp | Catalogue `open_tab`/`list_tabs` et relais réel de `open_tab` par socket local | Test du processus MCP |
+| sidebar-scroll | Réouverture en bas, scroll, chronomètre, chat pixel et Stop ; texte `Arrêté.` affiché et persisté avec ou sans fragment, permission fermée, saisie réactivée, `END`, couleurs des thèmes et spinner en mouvement réduit | Tests avec DOM simulé et captures Chrome réelles, y compris arrêt et nouvelle conversation |
 
 ### Recette manuelle Chrome/Edge restant à effectuer
 
-- Charger l'extension réelle dans Chrome et Edge, puis vérifier une bannière cookies simple et une bannière dans une iframe : refus, minimum essentiel et arbitrage avant « Tout accepter ».
-- Comparer trois fournisseurs réels avec `research_sources`, vérifier l'ouverture séquentielle des onglets, leur conservation et le tableau final.
+- Charger l'extension réelle dans Chrome et Edge, puis vérifier une bannière cookies simple et une bannière dans une iframe : refus, minimum essentiel, enchaînement « Valider » puis « Fermer », bannière persistante et arbitrage avant « Tout accepter » ou un libellé ambigu.
+- Sur des sites réels, vérifier une newsletter, une demande de notifications et une modale avec « OK » : fermeture sûre, arbitrage sans clic automatique, iframe et blocage si la pop-up persiste. La fixture Chrome headless automatise ces cas, mais ne remplace pas cette recette sur les consentements et pop-ups réels.
+- Comparer trois fournisseurs réels avec `research_sources`, vérifier l'ouverture séquentielle des onglets, leur conservation et le tableau final. Demander aussi explicitement « un nouvel onglet pour chaque nouveau site » et vérifier qu'aucune destination ne réutilise l'onglet courant.
 - Observer le curseur orange de 48 px et la bordure pendant le travail, après une navigation, lors d'un changement d'onglet, puis leur disparition à la fin, sur erreur et sur arrêt.
+- Rouvrir une longue conversation, remonter dans le fil, vérifier l'apparition du bouton rond puis son retour au dernier message au clic, y compris pendant l'arrivée de nouveaux messages.
+- Envoyer une demande réelle et vérifier la bulle Vibe : heure d’envoi, temps écoulé pendant le streaming, total figé à la réponse finale, chat qui marche puis dort avec ses Z, et déplacement du chat vers la bulle suivante. Cliquer Stop après le premier fragment dans les moteurs Mistral et local, vérifier la fin `Arrêté.`, l’absence de scroll forcé et le mode « réduire les animations ».
+- Avec le moteur local et l'hôte natif relancés, vérifier `list_tabs`, l'ouverture de plusieurs onglets avec `open_tab`, la restauration de l'historique après réouverture et l'absence de mélange entre deux conversations.
 
 ---
 

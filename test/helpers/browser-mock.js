@@ -20,11 +20,23 @@ function createStorageArea(store) {
   };
 }
 
-export function installBrowserMock(initialTabs = [], { pageTextByUrl = {}, consentByUrl = {} } = {}) {
+export function installBrowserMock(initialTabs = [], { pageTextByUrl = {}, consentByUrl = {}, persistentConsent = false } = {}) {
   const tabs = initialTabs.map((tab) => ({ ...tab }));
   const stores = { local: {}, session: {} };
   const calls = { create: [], update: [], cdp: [], scripting: [], events: [] };
   const consentReads = new Map();
+  const popupReads = new Map();
+  const clearConsent = (tab) => {
+    if (persistentConsent || !tab) return;
+    tab.consentLabels = [];
+    tab.consentToggles = [];
+    tab.consentLabelsByStep = null;
+    tab.consentTogglesByStep = null;
+    tab.consentFrames = null;
+    tab.popupLabels = [];
+    tab.popupLabelsByStep = null;
+    tab.popupFrames = null;
+  };
 
   globalThis.chrome = {
     storage: {
@@ -83,10 +95,36 @@ export function installBrowserMock(initialTabs = [], { pageTextByUrl = {}, conse
             },
           }];
         }
+        if (source.includes('collectPopupCandidates')) {
+          if (tab?.popupFrames) {
+            return tab.popupFrames.map((frame) => ({
+              frameId: frame.frameId,
+              result: { roots: frame.roots || [] },
+            }));
+          }
+          const readIndex = popupReads.get(tab?.id) || 0;
+          popupReads.set(tab?.id, readIndex + 1);
+          const labels = tab?.popupLabelsByStep?.[readIndex] ?? tab?.popupLabels ?? [];
+          const roots = labels.length === 0 ? [] : [{
+            id: 'popup-1',
+            candidates: labels.map((label, index) => ({
+              key: String(index), label, text: label, className: '', id: '', testId: '',
+            })),
+          }];
+          return [{ frameId: 0, result: { roots } }];
+        }
+        if (source.includes('findPopupTarget')) {
+          return [{ result: { found: true, x: 20, y: 20, rootId: args[0], key: args[1], label: String(args[1] || '') } }];
+        }
+        if (source.includes('clickPopupDom')) {
+          clearConsent(tab);
+          return [{ result: { found: true, rootId: args[0], key: args[1] } }];
+        }
         if (source.includes('findConsentTarget')) {
           return [{ result: { found: true, x: 20, y: 20, label: String(args[0] || '') } }];
         }
         if (source.includes('clickConsentDom')) {
+          clearConsent(tab);
           return [{ result: { found: true, label: String(args[0] || '') } }];
         }
         if (source.includes('setConsentToggle')) {
@@ -108,6 +146,9 @@ export function installBrowserMock(initialTabs = [], { pageTextByUrl = {}, conse
       async detach() {},
       async sendCommand(target, method, params) {
         calls.cdp.push({ tabId: target.tabId, method, params });
+        if (method === 'Input.dispatchMouseEvent' && params.type === 'mouseReleased') {
+          clearConsent(tabs.find((tab) => tab.id === Number(target.tabId)));
+        }
         return {};
       },
     },

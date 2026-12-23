@@ -20,6 +20,10 @@ describe('Politique de cookies - classification des libellés', () => {
     assert.strictEqual(classifyConsentLabel('Enregistrer mes choix'), 'save');
     assert.strictEqual(classifyConsentLabel('Tout accepter'), 'accept-all');
     assert.strictEqual(classifyConsentLabel('Accept all'), 'accept-all');
+    assert.strictEqual(classifyConsentLabel('Valider'), 'save');
+    assert.strictEqual(classifyConsentLabel('OK'), 'save');
+    assert.strictEqual(classifyConsentLabel('Fermer'), 'close');
+    assert.strictEqual(classifyConsentLabel('Enregistrer et tout accepter'), 'accept-all');
     assert.strictEqual(classifyConsentLabel('Voir le produit'), 'ignore');
   });
 });

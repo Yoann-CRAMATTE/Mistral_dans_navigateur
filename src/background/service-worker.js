@@ -4,7 +4,7 @@
  * le port de chat, la mémoire chiffrée et les modèles
  */
 
-import { sendLocal, resetLocal } from './local-engine.js';
+import { sendLocal, resetLocal, stopLocal } from './local-engine.js';
 import { runBrowserTask, configureLiveTools } from './browser-agent.js';
 import { startWorkIndicator, stopWorkIndicator, stopAllWorkIndicators } from './work-indicator.js';
 import {
@@ -40,6 +40,19 @@ const AGENT_MODEL = 'mistral-medium-latest';
 // Dictée vocale, transcrite par Mistral (même clé que le chat)
 const TRANSCRIPTION_MODEL = 'voxtral-mini-latest';
 let agentStop = false;
+let agentAbort = null;
+let agentGeneration = 0;
+
+function postAgentMessage(port, generation, message) {
+  if (generation === agentGeneration) port.postMessage(message);
+}
+
+function stopPendingAgentMessage(port, generation) {
+  if (generation !== agentGeneration) return true;
+  if (!agentStop) return false;
+  postAgentMessage(port, generation, { type: 'COMPLETE', response: 'Arrêté.' });
+  return true;
+}
 
 // ============================================
 // Configuration
@@ -1473,28 +1486,36 @@ chrome.runtime.onConnect.addListener((port) => {
             break;
             
           case 'MESSAGE': {
+            const generation = ++agentGeneration;
+            agentStop = false;
             // Moteur local (prototype) : pas de clé API, la réponse vient de Vibe via l'hôte natif
             const { engine } = await chrome.storage.local.get('engine');
+            if (stopPendingAgentMessage(port, generation)) break;
             if (engine === 'local') {
               configureLiveTools({ requestPermission: requestUserPermission, originalTask: message.content });
               sendLocal(message.content, {
-                onChunk: (chunk) => port.postMessage({ type: 'CHUNK', chunk }),
+                conversationId: message.conversationId ?? null,
+                history: message.history ?? [],
+                documents: message.documents ?? [],
+                onChunk: (chunk) => postAgentMessage(port, generation, { type: 'CHUNK', chunk }),
                 onDone: (full) => {
-                  stopAllWorkIndicators().then(() => port.postMessage({ type: 'COMPLETE', response: full }));
+                  stopAllWorkIndicators().then(() => postAgentMessage(port, generation, { type: 'COMPLETE', response: full }));
                 },
                 onError: (e) => {
-                  stopAllWorkIndicators().then(() => port.postMessage({ type: 'ERROR', error: e.message }));
+                  stopAllWorkIndicators().then(() => postAgentMessage(port, generation, { type: 'ERROR', error: e.message }));
                 },
               });
               break;
             }
             // Moteur Mistral : l'assistant répond, ou agit sur la page si la demande le demande
             const { apiKey } = await getSettings();
+            if (stopPendingAgentMessage(port, generation)) break;
             if (!apiKey) {
               port.postMessage({ type: 'ERROR', error: 'Clé API Mistral requise (Paramètres).' });
               break;
             }
-            agentStop = false;
+            const abort = new AbortController();
+            agentAbort = abort;
             // Documents de contexte joints au message (texte uniquement)
             const docs = (message.documents ?? []).map(d => `--- Document : ${d.name} ---\n${d.text}`).join('\n\n');
             runBrowserTask({
@@ -1503,25 +1524,34 @@ chrome.runtime.onConnect.addListener((port) => {
               apiKey,
               model: message.model || AGENT_MODEL,
               allowTools: message.mode !== 'question',
-              emit: (text) => port.postMessage({ type: 'CHUNK', chunk: text + '\n' }),
+              emit: (text) => postAgentMessage(port, generation, { type: 'CHUNK', chunk: text + '\n' }),
               shouldStop: () => agentStop,
+              signal: abort.signal,
               requestPermission: requestUserPermission,
               // F11 : enregistrement des actions rejouables pendant un workflow
               onRecord: (step) => { if (recordingDraft && step) recordingDraft.steps.push(step); },
             })
-              .then((final) => port.postMessage({ type: 'COMPLETE', response: final }))
-              .catch((e) => port.postMessage({ type: 'ERROR', error: e.message }));
+              .then((final) => postAgentMessage(port, generation, { type: 'COMPLETE', response: final }))
+              .catch((e) => postAgentMessage(port, generation, { type: 'ERROR', error: e.message }))
+              .finally(() => { if (agentAbort === abort) agentAbort = null; });
             break;
           }
 
           case 'STOP':
             agentStop = true;
+            agentAbort?.abort();
+            stopLocal();
+            permissionBroker.disconnect(port);
             void stopAllWorkIndicators();
             break;
 
           case 'END':
+            agentGeneration += 1;
+            agentStop = true;
+            agentAbort?.abort();
+            stopLocal();
+            permissionBroker.disconnect(port);
             void stopAllWorkIndicators();
-            chatPort = null;
             conversationHistory = [];
             resetLocal();
             break;
@@ -1532,9 +1562,14 @@ chrome.runtime.onConnect.addListener((port) => {
     });
     
     port.onDisconnect.addListener(() => {
+      agentGeneration += 1;
+      agentStop = true;
+      agentAbort?.abort();
+      stopLocal();
+      resetLocal();
       void stopAllWorkIndicators();
       permissionBroker.disconnect(port);
-      chatPort = null;
+      if (chatPort === port) chatPort = null;
       conversationHistory = [];
     });
   }
