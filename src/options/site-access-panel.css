@@ -1,0 +1,70 @@
+/* Panneau « Accès sites », ajouté sans modifier la feuille historique. */
+.site-access-form {
+  padding: 16px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--border-radius);
+  background: var(--bg-primary);
+}
+
+.site-access-form-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(150px, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+
+.site-access-form-row .form-group {
+  margin-bottom: 0;
+}
+
+.site-access-form-row select {
+  padding-right: 12px;
+}
+
+.site-access-list {
+  display: grid;
+  gap: 8px;
+  margin: 20px 0 12px;
+}
+
+.site-access-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--border-radius-sm);
+  background: var(--bg-primary);
+}
+
+.site-access-description {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.site-access-description strong {
+  overflow-wrap: anywhere;
+}
+
+.site-access-description span,
+.site-access-status {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.site-access-status {
+  min-height: 20px;
+  margin: 8px 0;
+}
+
+.site-access-status.error {
+  color: var(--error-color);
+}
+
+@media (max-width: 700px) {
+  .site-access-form-row {
+    grid-template-columns: 1fr;
+  }
+}

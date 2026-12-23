@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>pending</title>
+</head>
+<body>
+  <main id="ordinary" class="popup-info" style="position: static; width: 100px; height: 100px;">Contenu ordinaire</main>
+
+  <section id="newsletter" role="dialog" aria-modal="true" style="position: fixed; inset: 0; width: 90%; height: 70%; background: white; z-index: 10;">
+    <button id="newsletter-subscribe" type="button">S’abonner</button>
+    <button id="newsletter-close" type="button" aria-label="Fermer">Fermer</button>
+  </section>
+
+  <section id="notification" class="popup" style="position: fixed; right: 0; bottom: 0; width: 80%; height: 40%; background: white; z-index: 11;">
+    <button id="notification-allow" type="button">Autoriser</button>
+    <button id="notification-close" type="button" class="modal-close" aria-label="">&#215;</button>
+  </section>
+
+  <section id="ambiguous" role="dialog" aria-modal="true" style="position: fixed; inset: 0; width: 80%; height: 50%; background: white; z-index: 12;">
+    <button id="ambiguous-ok" type="button">OK</button>
+  </section>
+
+  <iframe id="popup-frame" title="iframe" srcdoc="<section id='frame-modal' role='dialog' aria-modal='true' style='position:fixed;inset:0;width:90%;height:70%;background:white;'><button id='frame-close' type='button'>Fermer</button></section>"></iframe>
+
+  <script type="module">
+    import * as consent from '../../src/background/cookie-consent.js';
+    import { choosePopupCloseAction } from '../../src/shared/cookie-policy.js';
+
+    const results = {};
+    const encode = (value) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(value))));
+    const finish = () => { document.title = encode(results); };
+
+    window.addEventListener('load', () => {
+      try {
+        results.exports = {
+          collect: typeof consent.collectPopupCandidates,
+          find: typeof consent.findPopupTarget,
+          click: typeof consent.clickPopupDom,
+        };
+
+        let subscribeClicked = false;
+        let allowClicked = false;
+        document.getElementById('newsletter-subscribe').addEventListener('click', () => { subscribeClicked = true; });
+        document.getElementById('notification-allow').addEventListener('click', () => { allowClicked = true; });
+        document.getElementById('newsletter-close').addEventListener('click', () => document.getElementById('newsletter').remove());
+        document.getElementById('notification-close').addEventListener('click', () => document.getElementById('notification').remove());
+
+        const roots = consent.collectPopupCandidates().roots;
+        results.roots = roots.map((root) => root.domId);
+        results.ordinaryExcluded = !roots.some((root) => root.domId === 'ordinary');
+
+        const newsletter = roots.find((root) => root.domId === 'newsletter');
+        const newsletterAction = choosePopupCloseAction(newsletter.candidates);
+        const newsletterTarget = consent.findPopupTarget(newsletter.id, newsletterAction.candidate.key);
+        const newsletterClick = consent.clickPopupDom(newsletter.id, newsletterAction.candidate.key);
+        results.newsletter = {
+          action: newsletterAction.kind,
+          target: newsletterTarget.found,
+          clicked: newsletterClick.found,
+          closed: !document.getElementById('newsletter'),
+          subscribeClicked,
+        };
+
+        const notificationRoots = consent.collectPopupCandidates().roots;
+        const notification = notificationRoots.find((root) => root.domId === 'notification');
+        const notificationAction = choosePopupCloseAction(notification.candidates);
+        const notificationClick = consent.clickPopupDom(notification.id, notificationAction.candidate.key);
+        results.notification = {
+          action: notificationAction.kind,
+          clicked: notificationClick.found,
+          closed: !document.getElementById('notification'),
+          allowClicked,
+        };
+
+        const ambiguousRoots = consent.collectPopupCandidates().roots;
+        const ambiguous = ambiguousRoots.find((root) => root.domId === 'ambiguous');
+        results.ambiguous = choosePopupCloseAction(ambiguous.candidates).kind;
+
+        const frameDocument = document.getElementById('popup-frame').contentDocument;
+        const frameRoots = consent.collectPopupCandidates(frameDocument).roots;
+        const frameRoot = frameRoots.find((root) => root.domId === 'frame-modal');
+        const frameAction = choosePopupCloseAction(frameRoot.candidates);
+        frameDocument.getElementById('frame-close').addEventListener('click', () => frameDocument.getElementById('frame-modal').remove());
+        const frameClick = consent.clickPopupDom(frameRoot.id, frameAction.candidate.key, frameDocument);
+        results.iframe = {
+          action: frameAction.kind,
+          clicked: frameClick.found,
+          closed: !frameDocument.getElementById('frame-modal'),
+        };
+      } catch (error) {
+        results.fatal = error instanceof Error ? error.stack : String(error);
+      } finally {
+        finish();
+      }
+    }, { once: true });
+  </script>
+</body>
+</html>

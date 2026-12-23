@@ -161,6 +161,49 @@ body {
   overflow: hidden;
 }
 
+.chat-messages-wrapper {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.chat-messages-wrapper .chat-messages {
+  min-height: 0;
+}
+
+.scroll-to-bottom {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 5;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 50%;
+  background: var(--bg-primary);
+  color: var(--primary-color);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.scroll-to-bottom[hidden] {
+  display: none;
+}
+
+.scroll-to-bottom:hover {
+  background: var(--bg-hover);
+}
+
+.scroll-to-bottom:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
+}
+
 .chat-messages {
   flex: 1;
   overflow-y: auto;
@@ -255,6 +298,7 @@ body {
   background: var(--bg-secondary);
   border-bottom-left-radius: 4px;
   color: var(--text-primary);
+  position: relative;
 }
 
 .message-time {
@@ -1323,4 +1367,340 @@ body {
   --bubble-user: #2A2A35;
   --avatar-user: #FBFBF8;
   --avatar-user-text: #17171E;
+}
+
+/* Actions sous une réponse : petites icônes discrètes */
+.message-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+  opacity: 0.5;
+}
+
+.message-actions:hover {
+  opacity: 1;
+}
+
+.btn-tiny {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.btn-tiny:hover {
+  color: var(--primary-color);
+}
+
+/* Mode Agir */
+#agentBtn.active {
+  color: var(--primary-color);
+  background: var(--primary-light);
+}
+
+/* Barre d'outils de saisie : documents, mode, modèle */
+.context-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.context-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.input-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.btn-tool {
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border-color);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.tool-select {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* Micro discret, sans l'orange du bouton d'envoi */
+.btn-mic {
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-mic:hover {
+  color: var(--text-primary);
+}
+
+.btn-mic.recording {
+  color: var(--error-color);
+}
+
+/* ============================================
+ * Zone de saisie : texte en haut, barre en dessous
+ * (documents, mode, modèle à gauche ; micro et envoi à droite)
+ * ============================================ */
+.input-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 10px 6px 12px;
+}
+
+.input-wrapper #messageInput {
+  width: 100%;
+  border: none;
+  background: transparent;
+  resize: none;
+  padding: 0;
+  outline: none;
+}
+
+.input-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.input-tools,
+.input-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.input-bar .btn-tool {
+  width: 26px;
+  height: 26px;
+}
+
+.input-bar .btn-send {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.input-bar .btn-send:disabled {
+  opacity: 0.4;
+}
+
+.input-tools .tool-select {
+  padding: 2px 4px;
+}
+
+.input-toolbar {
+  display: none;
+}
+
+/* Attente de la réponse : le logo de Vibe tourne dans la bulle, avec « Vibe écrit... » */
+.message.pending .message-avatar img {
+  animation: spin 1.2s linear infinite;
+}
+
+.reply-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+/* Bouton Arrêter : carré rouge */
+.btn-stop {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: #E10500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.btn-stop[hidden] {
+  display: none;
+}
+
+/* Carré blanc : un vrai élément, car ::after sert déjà à l'infobulle data-tip */
+.stop-square {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: #FFFFFF;
+}
+
+.btn-stop:hover {
+  background: #B80400;
+}
+
+/* Chronomètre discret sous la question pendant la réponse */
+.response-timer {
+  display: block;
+  width: max-content;
+  margin-left: auto;
+  padding: 2px 4px 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.response-timer.running {
+  color: var(--primary-color);
+}
+
+/* Bulle Vibe, métadonnées et chat pixel au-dessus d'elle */
+.message.assistant {
+  position: relative;
+}
+
+.message.assistant.cat-host {
+  margin-top: 34px;
+}
+
+.message.assistant .message-text {
+  padding: 10px 12px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+}
+
+.message.assistant .message-time {
+  padding: 4px 4px 0;
+}
+
+.message.assistant .response-timer {
+  margin-left: 0;
+  text-align: left;
+}
+
+.message-text > .btn-stop {
+  float: right;
+  margin: 0 0 6px 8px;
+}
+
+.pixel-cat {
+  position: absolute;
+  top: -32px;
+  right: 10px;
+  z-index: 2;
+  width: 32px;
+  height: 34px;
+  pointer-events: none;
+}
+
+.pixel-cat-svg {
+  display: block;
+  width: 32px;
+  height: 34px;
+  color: var(--text-primary);
+  image-rendering: pixelated;
+}
+
+/* Le chat reste perché sur le coin haut-droit de la bulle : il tapote de la patte et remue la queue. */
+.pixel-cat.walking .cat-paw {
+  animation: cat-paw-tap 0.45s steps(2, end) infinite alternate;
+}
+
+.pixel-cat.walking .cat-tail {
+  animation: cat-tail-wag 0.8s steps(2, end) infinite alternate;
+}
+
+.pixel-cat.sleeping {
+  transform: none;
+}
+
+.cat-z {
+  fill: var(--text-secondary);
+  opacity: 0;
+}
+
+.pixel-cat.sleeping .cat-z {
+  opacity: 1;
+}
+
+.pixel-cat.sleeping .cat-z-one {
+  animation: cat-z 1.8s ease-in-out infinite;
+}
+
+.pixel-cat.sleeping .cat-z-two {
+  animation: cat-z 1.8s 0.3s ease-in-out infinite;
+}
+
+.chat-container[hidden] .pixel-cat,
+.chat-container[hidden] .pixel-cat * {
+  animation-play-state: paused;
+}
+
+@keyframes cat-paw-tap {
+  from { transform: translateY(0); }
+  to { transform: translateY(-1px); }
+}
+
+@keyframes cat-tail-wag {
+  from { transform: translateX(0); }
+  to { transform: translateX(-1px); }
+}
+
+@keyframes cat-z {
+  0%, 100% { transform: translateY(0); opacity: 0.45; }
+  50% { transform: translateY(-1.5px); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message.pending .message-avatar img {
+    animation: none;
+  }
+
+  .pixel-cat.walking .cat-paw,
+  .pixel-cat.walking .cat-tail,
+  .pixel-cat.sleeping .cat-z {
+    animation: none;
+  }
 }

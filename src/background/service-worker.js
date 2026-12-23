@@ -4,6 +4,56 @@
  * le port de chat, la mémoire chiffrée et les modèles
  */
 
+import { sendLocal, resetLocal, stopLocal } from './local-engine.js';
+import { runBrowserTask, configureLiveTools } from './browser-agent.js';
+import { startWorkIndicator, stopWorkIndicator, stopAllWorkIndicators } from './work-indicator.js';
+import {
+  createWorkflow,
+  isWorkflowApproved,
+  approveWorkflow,
+  validateWorkflowSteps,
+  validateWorkflowRun,
+  matchWorkflowShortcut,
+} from '../shared/workflows.js';
+import { isHighRiskAction, classifyActionTarget } from '../shared/action-policy.js';
+import { getAdminPolicies } from '../shared/admin-policies.js';
+import { SENSITIVE_SITES } from '../shared/sensitive-sites.js';
+import {
+  getSiteAccessDecision,
+  listSitePermissions,
+  setSitePermission,
+  removeSitePermission,
+  clearSitePermissions,
+} from '../shared/site-access.js';
+import { createPermissionBroker } from '../shared/permission-broker.js';
+import {
+  createSchedule,
+  alarmName,
+  scheduleIdFromAlarm,
+  journalEntry,
+  addJournalEntry,
+  JOURNAL_MAX,
+} from '../shared/scheduler.js';
+
+// Modèle de l'assistant : doit accepter les images et les appels d'outils (à vérifier sur le compte)
+const AGENT_MODEL = 'mistral-medium-latest';
+// Dictée vocale, transcrite par Mistral (même clé que le chat)
+const TRANSCRIPTION_MODEL = 'voxtral-mini-latest';
+let agentStop = false;
+let agentAbort = null;
+let agentGeneration = 0;
+
+function postAgentMessage(port, generation, message) {
+  if (generation === agentGeneration) port.postMessage(message);
+}
+
+function stopPendingAgentMessage(port, generation) {
+  if (generation !== agentGeneration) return true;
+  if (!agentStop) return false;
+  postAgentMessage(port, generation, { type: 'COMPLETE', response: 'Arrêté.' });
+  return true;
+}
+
 // ============================================
 // Configuration
 // ============================================
@@ -15,186 +65,8 @@ const MAX_SELECTION_LENGTH = 2000;
 const MAX_ACTIONS_PER_BATCH = 10;
 
 // ============================================
-// Sites sensibles (F4)
-// ============================================
-
-const SENSITIVE_SITES = [
-  // Banques
-  'bnpparibas',
-  'societegenerale',
-  'credit-agricole',
-  'lcl',
-  'bforbank',
-  'hellobank',
-  'fortuneo',
-  'boursorama',
-  'monabanq',
-  'ca-cib',
-  'creditmutuel',
-  'cic',
-  'hsbc',
-  'barclays',
-  'ing',
-  'revolut',
-  'n26',
-  'paypal',
-  'stripe',
-  'squareup',
-  
-  // Webmails
-  'gmail',
-  'googlemail',
-  'outlook',
-  'hotmail',
-  'live',
-  'msn',
-  'yahoo',
-  'ymail',
-  'protonmail',
-  'proton.me',
-  'icloud',
-  'me.com',
-  'mail.',
-  'zoho',
-  'aol',
-  'fastmail',
-  'tutanota',
-  'gmx',
-  'web.de',
-  
-  // Hébergeurs de code
-  'github',
-  'gitlab',
-  'bitbucket',
-  'azure',
-  'amazonaws',
-  'google.cloud',
-  'heroku',
-  'vercel',
-  'netlify',
-  'digitalocean',
-  'linode',
-  'vultr',
-  'githubusercontent',
-  'gitlab.io',
-  'sourceforge',
-  'codeberg',
-  'gitea',
-  
-  // Gouvernement Français
-  'adp',
-  'ameli',
-  'kRYS',
-  'impots.gouv',
-  'dgfip',
-  'service-public',
-  'pole-emploi',
-  'caf',
-  'msa',
-  'ars',
-  'sante.fr',
-  'interieur.gouv',
-  'education.gouv',
-  'ecologie.gouv',
-  'economie.gouv',
-  'justice.gouv',
-  'defense.gouv',
-  'diplomatie.gouv',
-  'legifrance',
-  'data.gouv',
-  
-  // Santé
-  'doctolib',
-  'mondocteur',
-  'qare',
-  'medecindirect',
-  'parlons-sante',
-  'healthvine',
-  
-  // Réseaux sociaux
-  'facebook',
-  'fb',
-  'instagram',
-  'twitter',
-  'x.com',
-  'linkedin',
-  'tiktok',
-  'snapchat',
-  'pinterest',
-  'reddit',
-  'tumblr',
-  'mastodon',
-  'threads',
-  'bluesky',
-  'discord',
-  'slack',
-  'whatsapp',
-  'telegram',
-  'signal',
-  
-  // Gestionnaires de mots de passe
-  '1password',
-  'lastpass',
-  'bitwarden',
-  'keepass',
-  'dashlane',
-  'nordpass',
-  'kaspersky',
-  'norton',
-  'mcafee',
-  'avast',
-  'avg',
-  'malwarebytes',
-  
-  // Autres services sensibles
-  'stripe',
-  'adyen',
-  'worldpay',
-  '2checkout',
-  'authorize.net',
-  'braintree',
-  'skrill',
-  'klarna',
-  'afterpay',
-  'payoneer',
-  'ovh',
-  'ovhcloud',
-  'scaleway',
-  'gandi',
-  'namecheap',
-  'godaddy',
-  'cloudflare',
-  'fastly',
-  'akamai',
-  '1and1'
-];
-
-// ============================================
 // Utilitaires
 // ============================================
-
-/**
- * Vérifie si une URL est sensible
- */
-function isSensitiveUrl(url) {
-  try {
-    const parsed = new URL(url);
-    const hostname = parsed.hostname.toLowerCase();
-    
-    // Vérifier contre la liste des sites sensibles
-    for (const pattern of SENSITIVE_SITES) {
-      if (hostname.includes(pattern)) {
-        return true;
-      }
-    }
-    
-    // URL malformée ou inconnue -> fail-closed (S5)
-    return true;
-  } catch (e) {
-    // URL invalide -> traitée comme sensible (S5)
-    return true;
-  }
-}
 
 /**
  * Récupère les réglages de l'extension
@@ -243,6 +115,12 @@ async function validateApiKey(apiKey) {
 
 let chatPort = null;
 let conversationHistory = [];
+const permissionBroker = createPermissionBroker({ timeoutMs: 60000 });
+
+function requestUserPermission(request) {
+  if (!chatPort) return Promise.resolve({ approved: false, reason: 'disconnect' });
+  return permissionBroker.request(chatPort, request);
+}
 
 /**
  * Envoie un message à l'API Mistral avec streaming SSE
@@ -358,9 +236,9 @@ async function handleChatStream(stream, onChunk, onComplete, onError) {
  */
 async function getPageContext(tabId) {
   try {
-    // Vérifier si c'est un site sensible
+    // Vérifier si c'est un site sensible (liste + stratégies admin F13)
     const tab = await chrome.tabs.get(tabId);
-    if (isSensitiveUrl(tab.url)) {
+    if (await isSensitiveWithPolicies(tab.url)) {
       throw new Error('Site sensible - lecture désactivée');
     }
     
@@ -469,15 +347,37 @@ async function executeActionBatch(tabId, actions) {
   if (!validateActionBatch(actions)) {
     throw new Error('Invalid action batch');
   }
-  
-  // Exécuter chaque action
-  const results = [];
-  for (const action of actions) {
-    const result = await executeAction(tabId, action);
-    results.push(result);
+
+  const tab = await chrome.tabs.get(tabId);
+  if (await isSensitiveWithPolicies(tab.url)) {
+    throw new Error('Site non autorisé - exécution désactivée');
   }
-  
-  return results;
+
+  // Exécute chaque action après les mêmes contrôles que le chat et les workflows.
+  await startWorkIndicator(tabId);
+  const results = [];
+  try {
+    for (const action of actions) {
+      if (action.type === 'navigate' && (await isSensitiveWithPolicies(action.url))) {
+        results.push({ success: false, error: 'Navigation vers un site non autorisé bloquée' });
+        continue;
+      }
+      const access = await authorizeWorkflowStep(action, tab);
+      if (!access.allowed) {
+        results.push({ success: false, error: access.error });
+        break;
+      }
+      const result = await executeAction(tabId, action);
+      results.push(result);
+      if (action.type === 'navigate') {
+        await new Promise((r) => setTimeout(r, 400)); // laisse la navigation remplacer le document
+        await startWorkIndicator(tabId);
+      }
+    }
+    return results;
+  } finally {
+    await stopWorkIndicator(tabId);
+  }
 }
 
 /**
@@ -673,9 +573,15 @@ async function clearAllMemory() {
     'encryptedProfile',
     ENCRYPTION_KEY_STORAGE,
     'consentCache',
-    'chatHistory'
+    'chatHistory',
+    'workflows',
+    'schedules',
+    'scheduleJournal'
   ]);
+  await clearSitePermissions();
   conversationHistory = [];
+  recordingDraft = null;
+  workflowStop = false;
 }
 
 /**
@@ -694,9 +600,9 @@ async function fillFormFields(tabId, profile, options = {}) {
     return { success: false, reason: 'consent_refused' };
   }
   
-  // Vérifier si c'est un site sensible
-  if (isSensitiveUrl(tab.url)) {
-    throw new Error('Site sensible - remplissage désactivé');
+  // Vérifier si le site est autorisé (règles utilisateur et admin incluses)
+  if (await isSensitiveWithPolicies(tab.url)) {
+    throw new Error('Site non autorisé - remplissage désactivé');
   }
   
   // Si confirmation requise et pas de consentement automatique
@@ -902,6 +808,271 @@ async function deleteConversation(id) {
 }
 
 // ============================================
+// Workflows (F11) et approbation (S7 révisée, S14)
+// ============================================
+
+let recordingDraft = null; // { steps: [] } pendant un enregistrement
+let workflowStop = false;
+
+async function getWorkflows() {
+  const { workflows = [] } = await chrome.storage.local.get('workflows');
+  return workflows;
+}
+
+async function saveWorkflows(workflows) {
+  await chrome.storage.local.set({ workflows });
+}
+
+/**
+ * Une URL est indisponible tant qu’elle n’est pas explicitement autorisée :
+ * sites ordinaires et règles utilisateur « allow » passent, les demandes
+ * « ask » et les blocages admin/utilisateur restent fermés pour ce chemin.
+ */
+async function isSensitiveWithPolicies(url) {
+  const decision = await getSiteAccessDecision(url);
+  return decision.state !== 'allow';
+}
+
+/**
+ * Exécute une étape de workflow dans la page (F11).
+ * Fonction autonome : sérialisée par chrome.scripting, sans référence externe.
+ * Sélecteurs étendus : CSS classique, « text=<query> » (clic par texte),
+ * « @focus » (élément actif). Types : navigate, click, fill, scroll, press_key.
+ */
+function executeWorkflowStep(action) {
+  const sensitiveKeywords = ['password', 'passwd', 'pwd', 'credit', 'card', 'cvv', 'cvc', 'security', 'code', 'pin', 'secret', 'token', 'api'];
+  function isSensitive(el) {
+    if (!el) return true;
+    const type = (el.type || '').toLowerCase();
+    const name = (el.name || '').toLowerCase();
+    const id = (el.id || '').toLowerCase();
+    const cls = (typeof el.className === 'string' ? el.className : '').toLowerCase();
+    if (el.tagName === 'INPUT' && ['password', 'creditcard', 'cvv', 'cvc'].includes(type)) return true;
+    return sensitiveKeywords.some((k) => name.includes(k) || id.includes(k) || cls.includes(k));
+  }
+  function findByText(query) {
+    const needle = query.toLowerCase();
+    const candidates = document.querySelectorAll('a, button, input, textarea, select, label, summary, [role=button], [role=link], [role=textbox], [role=combobox], [contenteditable=true]');
+    for (const el of candidates) {
+      const text = [el.innerText, el.value, el.placeholder, el.getAttribute('aria-label'), el.title, el.name]
+        .filter(Boolean).join(' ').toLowerCase();
+      if (text.includes(needle)) return el;
+    }
+    return null;
+  }
+  function resolveElement(selector) {
+    if (!selector) return null;
+    if (selector === '@focus') return document.activeElement;
+    if (selector.startsWith('text=')) return findByText(selector.slice(5));
+    return document.querySelector(selector);
+  }
+  switch (action.type) {
+    case 'navigate':
+      if (action.url && /^https?:\/\//.test(action.url)) window.location.href = action.url;
+      break;
+    case 'click': {
+      const el = resolveElement(action.selector);
+      if (el) {
+        el.scrollIntoView({ block: 'center' });
+        el.click();
+      }
+      break;
+    }
+    case 'fill': {
+      const el = resolveElement(action.selector);
+      if (el && !isSensitive(el)) {
+        el.value = action.value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      break;
+    }
+    case 'scroll': {
+      const dy = Number(action.value);
+      if (Number.isFinite(dy)) {
+        window.scrollBy({ top: dy, behavior: 'smooth' });
+      } else {
+        window.scrollTo({ top: action.value === 'bottom' ? document.body.scrollHeight : 0, behavior: 'smooth' });
+      }
+      break;
+    }
+    case 'press_key': {
+      const el = document.activeElement || document.body;
+      const init = { key: action.key, bubbles: true, cancelable: true };
+      el.dispatchEvent(new KeyboardEvent('keydown', init));
+      el.dispatchEvent(new KeyboardEvent('keypress', init));
+      el.dispatchEvent(new KeyboardEvent('keyup', init));
+      break;
+    }
+  }
+  return { success: true };
+}
+
+async function authorizeWorkflowStep(step, tab) {
+  const risk = classifyActionTarget(step.type, step);
+  if (!['checkout', 'engaging', 'sensitive'].includes(risk)) return { allowed: true };
+  if (risk === 'sensitive') {
+    return { allowed: false, error: 'Donnée sensible : saisie automatique interdite, même avec approbation.' };
+  }
+
+  const reason = risk === 'checkout'
+    ? 'Cette étape finalise une commande ou un paiement : confirmation séparée requise.'
+    : 'Cette étape est engageante ou irréversible : confirmation séparée requise.';
+  const response = await requestUserPermission({
+    kind: 'action',
+    tool: step.type,
+    risk,
+    reason,
+    summary: String(step.selector || step.url || step.key || step.type).slice(0, 160),
+    url: tab.url || '',
+  });
+  if (response?.approved) return { allowed: true };
+  return {
+    allowed: false,
+    error: response?.reason === 'disconnect'
+      ? 'Confirmation utilisateur indisponible : étape non exécutée (fail-closed).'
+      : 'Action non exécutée : confirmation refusée.',
+  };
+}
+
+/**
+ * Exécute un workflow approuvé (S7 révisée) : validation S6 rejouée, sites
+ * autorisés vérifiés, bouton d'arrêt permanent. Les étapes engageantes redemandent
+ * une confirmation à CHAQUE exécution et à CHAQUE action concernée.
+ */
+async function runWorkflow({ id, name, tabId }) {
+  const workflows = await getWorkflows();
+  const workflow = id
+    ? workflows.find((w) => w.id === id)
+    : matchWorkflowShortcut(`/${String(name || '')}`, workflows);
+  const policies = await getAdminPolicies();
+  const runCheck = validateWorkflowRun(workflow, { adminLockAuto: policies.lockWorkflowAuto });
+  if (!runCheck.allowed) return { success: false, error: runCheck.reason };
+
+  // S6 rejouée à chaque exécution (les pages et les workflows changent)
+  const stepCheck = validateWorkflowSteps(workflow.steps);
+  if (!stepCheck.valid) return { success: false, error: stepCheck.reason };
+
+  const tab = await chrome.tabs.get(tabId);
+  if (await isSensitiveWithPolicies(tab.url)) return { success: false, error: 'Site sensible - exécution désactivée' };
+
+  await startWorkIndicator(tabId);
+  workflowStop = false;
+  const results = [];
+  try {
+    for (const [index, step] of workflow.steps.entries()) {
+      if (workflowStop) return { success: false, error: 'Exécution arrêtée par l\'utilisateur', results };
+      if (step.type === 'navigate' && (await isSensitiveWithPolicies(step.url))) {
+        results.push({ step: index + 1, success: false, error: 'Navigation vers un site sensible bloquée (S5/F13)' });
+        continue;
+      }
+      const actionAccess = await authorizeWorkflowStep(step, tab);
+      if (!actionAccess.allowed) {
+        results.push({ step: index + 1, success: false, error: actionAccess.error });
+        return { success: false, error: actionAccess.error, results };
+      }
+      try {
+        await chrome.scripting.executeScript({ target: { tabId }, func: executeWorkflowStep, args: [step] });
+        results.push({ step: index + 1, success: true });
+      } catch (e) {
+        results.push({ step: index + 1, success: false, error: e.message });
+      }
+      await new Promise((r) => setTimeout(r, 400)); // laisse la page réagir entre les étapes
+      if (step.type === 'navigate') await startWorkIndicator(tabId);
+    }
+    return { success: true, results };
+  } finally {
+    await stopWorkIndicator(tabId);
+  }
+}
+
+// ============================================
+// Tâches planifiées (F12, S14, NF7)
+// ============================================
+
+async function getSchedules() {
+  const { schedules = [] } = await chrome.storage.local.get('schedules');
+  return schedules;
+}
+
+async function saveSchedules(schedules) {
+  await chrome.storage.local.set({ schedules });
+}
+
+/**
+ * Exécute une planification (alarme ou « Exécuter maintenant »).
+ * S14 : uniquement des workflows approuvés, avec toutes les validations.
+ * S7 : les workflows à haut risque ne sont JAMAIS exécutés sans confirmation,
+ * donc bloqués ici (personne ne peut confirmer au moment de l'alarme).
+ */
+async function runScheduledWorkflow(scheduleId, tabId = null) {
+  const schedules = await getSchedules();
+  const schedule = schedules.find((s) => s.id === scheduleId);
+  if (!schedule) return { success: false, error: 'Planification introuvable' };
+  if (!schedule.enabled) return { success: false, error: 'Planification désactivée' };
+
+  const workflows = await getWorkflows();
+  const workflow = workflows.find((w) => w.id === schedule.workflowId);
+  const policies = await getAdminPolicies();
+  const check = validateWorkflowRun(workflow, { adminLockAuto: policies.lockWorkflowAuto });
+
+  let status = 'success';
+  let error = null;
+  let result = null;
+
+  if (!check.allowed) {
+    status = 'error'; error = check.reason;
+  } else if (workflow.steps.some((s) => isHighRiskAction(s))) {
+    status = 'error'; error = 'Workflow à haut risque : exécution planifiée interdite sans confirmation (S7)';
+  } else {
+    const targetTabId = tabId || (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.id;
+    if (!targetTabId) {
+      status = 'error'; error = 'Aucun onglet actif : le navigateur doit être ouvert (NF7)';
+    } else {
+      result = await runWorkflow({ id: workflow.id, tabId: targetTabId });
+      if (!result.success) { status = 'error'; error = result.error; }
+    }
+  }
+
+  // Journal local borné (NF7) + horodatage de la planification
+  const { scheduleJournal = [] } = await chrome.storage.local.get('scheduleJournal');
+  const entry = journalEntry(scheduleId, schedule.workflowId, status, error);
+  await chrome.storage.local.set({ scheduleJournal: addJournalEntry(scheduleJournal, entry, JOURNAL_MAX) });
+  await saveSchedules(schedules.map((s) => (s.id === scheduleId ? { ...s, lastRun: Date.now() } : s)));
+
+  // Notification après chaque exécution (F12) ; le journal reste la source de vérité
+  try {
+    await chrome.notifications.create(`wf-notif-${Date.now()}`, {
+      type: 'basic',
+      iconUrl: 'icons/icon128.png',
+      title: 'Vibe Browser - Tâche planifiée',
+      message: status === 'success'
+        ? `Workflow « ${workflow.name} » exécuté avec succès.`
+        : `Workflow « ${workflow?.name || schedule.workflowId} » en échec : ${error}`,
+    });
+  } catch { /* notifications indisponibles : le journal reste la source de vérité */ }
+
+  return { success: status === 'success', error, result };
+}
+
+// Déclenchement par chrome.alarms (F12)
+chrome.alarms.onAlarm.addListener((alarm) => {
+  const scheduleId = scheduleIdFromAlarm(alarm.name);
+  if (scheduleId) runScheduledWorkflow(scheduleId).catch((e) => console.error('Erreur tâche planifiée:', e));
+});
+
+// Réactive les alarmes des planifications actives au démarrage du service worker
+async function restoreAlarms() {
+  const schedules = await getSchedules();
+  for (const s of schedules) {
+    if (s.enabled) {
+      try { chrome.alarms.create(alarmName(s.id), { periodInMinutes: s.periodInMinutes }); } catch { /* alarmes indisponibles */ }
+    }
+  }
+}
+restoreAlarms().catch(() => {});
+
+// ============================================
 // Gestion des messages
 // ============================================
 
@@ -987,12 +1158,41 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             sendResponse({ error: 'No tab ID' });
             break;
           }
-          
+
+          // F11 : capture des actions pendant un enregistrement de workflow
+          if (recordingDraft && validateActionBatch(request.actions)) {
+            recordingDraft.steps.push(...request.actions);
+          }
+
           const results = await executeActionBatch(tabId, request.actions);
           sendResponse({ success: true, results });
           break;
           
         // F6: Options
+        case 'TRANSCRIBE': {
+          const { apiKey } = await getSettings();
+          if (!apiKey) {
+            sendResponse({ error: 'Clé API Mistral requise pour la dictée.' });
+            break;
+          }
+          const bytes = Uint8Array.from(atob(request.audio), (c) => c.charCodeAt(0));
+          const form = new FormData();
+          form.append('file', new Blob([bytes], { type: request.mime || 'audio/webm' }), 'dictee.webm');
+          form.append('model', TRANSCRIPTION_MODEL);
+          const r = await fetch(`${MISTRAL_API_URL}/audio/transcriptions`, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${apiKey}` },
+            body: form
+          });
+          if (!r.ok) {
+            sendResponse({ error: `Transcription impossible (erreur ${r.status}).` });
+            break;
+          }
+          const data = await r.json();
+          sendResponse({ text: data.text ?? '' });
+          break;
+        }
+
         case 'GET_SETTINGS':
           const settings = await getSettings();
           sendResponse({ success: true, settings });
@@ -1056,10 +1256,11 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
           break;
           
         // Autres
-        case 'IS_SENSITIVE_URL':
-          const isSensitive = isSensitiveUrl(request.url);
-          sendResponse({ success: true, sensitive: isSensitive });
+        case 'IS_SENSITIVE_URL': {
+          const decision = await getSiteAccessDecision(request.url);
+          sendResponse({ success: true, sensitive: decision.state !== 'allow', access: decision.state, decision });
           break;
+        }
           
         case 'LIST_CONVERSATIONS':
           sendResponse({ success: true, conversations: await getConversations() });
@@ -1078,7 +1279,181 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         case 'GET_SENSITIVE_SITES':
           sendResponse({ success: true, sites: SENSITIVE_SITES });
           break;
-          
+
+        // Accès par site : panneau Options et autorisations persistantes
+        case 'SITE_ACCESS_LIST':
+          sendResponse({ success: true, permissions: await listSitePermissions() });
+          break;
+
+        case 'SITE_ACCESS_SET':
+          await setSitePermission(request.hostname, request.decision, request.scope);
+          sendResponse({ success: true, permissions: await listSitePermissions() });
+          break;
+
+        case 'SITE_ACCESS_REMOVE':
+          await removeSitePermission(request.hostname);
+          sendResponse({ success: true, permissions: await listSitePermissions() });
+          break;
+
+        case 'SITE_ACCESS_CLEAR':
+          await clearSitePermissions();
+          sendResponse({ success: true, permissions: [] });
+          break;
+
+        // F11 : Workflows (S7 révisée)
+        case 'WORKFLOW_LIST': {
+          const list = await getWorkflows();
+          sendResponse({ success: true, workflows: list.map((w) => ({ ...w, approved: isWorkflowApproved(w) })) });
+          break;
+        }
+
+        case 'WORKFLOW_APPROVE': {
+          const list = await getWorkflows();
+          const wf = list.find((w) => w.id === request.id);
+          if (!wf) { sendResponse({ error: 'Workflow introuvable' }); break; }
+          await saveWorkflows(list.map((w) => (w.id === request.id ? approveWorkflow(w) : w)));
+          sendResponse({ success: true });
+          break;
+        }
+
+        case 'WORKFLOW_DELETE': {
+          const list = await getWorkflows();
+          await saveWorkflows(list.filter((w) => w.id !== request.id));
+          sendResponse({ success: true });
+          break;
+        }
+
+        case 'WORKFLOW_RENAME': {
+          const list = await getWorkflows();
+          const name = String(request.name || '').trim().slice(0, 80);
+          if (!name) { sendResponse({ error: 'Nom invalide' }); break; }
+          await saveWorkflows(list.map((w) => (w.id === request.id ? { ...w, name, updatedAt: Date.now() } : w)));
+          sendResponse({ success: true });
+          break;
+        }
+
+        case 'WORKFLOW_RUN': {
+          if (!tabId) { sendResponse({ error: 'No tab ID' }); break; }
+          const result = await runWorkflow({
+            id: request.id,
+            name: request.name,
+            tabId,
+          });
+          sendResponse(result);
+          break;
+        }
+
+        case 'WORKFLOW_STOP':
+          workflowStop = true;
+          sendResponse({ success: true });
+          break;
+
+        case 'WORKFLOW_RECORD_START':
+          recordingDraft = { steps: [] };
+          sendResponse({ success: true });
+          break;
+
+        case 'WORKFLOW_RECORD_STOP': {
+          if (!recordingDraft || recordingDraft.steps.length === 0) {
+            recordingDraft = null;
+            sendResponse({ error: 'Aucune action enregistrée' });
+            break;
+          }
+          const wf = createWorkflow({
+            name: request.name || `Workflow du ${new Date().toLocaleString('fr-FR')}`,
+            steps: recordingDraft.steps,
+            readOnly: Boolean(request.readOnly),
+          });
+          recordingDraft = null;
+          const list = await getWorkflows();
+          list.unshift(wf);
+          await saveWorkflows(list);
+          sendResponse({ success: true, workflow: { ...wf, approved: false } });
+          break;
+        }
+
+        case 'WORKFLOW_RECORD_CANCEL':
+          recordingDraft = null;
+          sendResponse({ success: true });
+          break;
+
+        case 'WORKFLOW_RECORD_STATE':
+          sendResponse({ success: true, recording: Boolean(recordingDraft), steps: recordingDraft?.steps.length || 0 });
+          break;
+
+        // F12 : tâches planifiées (S14)
+        case 'SCHEDULE_SAVE': {
+          const workflows = await getWorkflows();
+          const workflow = workflows.find((w) => w.id === request.workflowId);
+          // S14 : seuls les workflows approuvés sont planifiables
+          const check = validateWorkflowRun(workflow, { adminLockAuto: (await getAdminPolicies()).lockWorkflowAuto });
+          if (!check.allowed) { sendResponse({ error: check.reason }); break; }
+          if (workflow.steps.some((s) => isHighRiskAction(s))) {
+            sendResponse({ error: 'Workflow à haut risque : planification interdite (confirmation impossible à l\'exécution, S7).' });
+            break;
+          }
+          const schedule = createSchedule({ workflowId: request.workflowId, interval: request.interval });
+          const schedules = await getSchedules();
+          schedules.unshift(schedule);
+          await saveSchedules(schedules);
+          try { chrome.alarms.create(alarmName(schedule.id), { periodInMinutes: schedule.periodInMinutes }); } catch { /* alarmes indisponibles */ }
+          sendResponse({ success: true, schedule });
+          break;
+        }
+
+        case 'SCHEDULE_LIST': {
+          const schedules = await getSchedules();
+          const workflows = await getWorkflows();
+          sendResponse({
+            success: true,
+            schedules: schedules.map((s) => ({
+              ...s,
+              workflowName: workflows.find((w) => w.id === s.workflowId)?.name || '(workflow supprimé)',
+            })),
+          });
+          break;
+        }
+
+        case 'SCHEDULE_DELETE': {
+          const schedules = await getSchedules();
+          await saveSchedules(schedules.filter((s) => s.id !== request.id));
+          try { await chrome.alarms.clear(alarmName(request.id)); } catch { /* ignore */ }
+          sendResponse({ success: true });
+          break;
+        }
+
+        case 'SCHEDULE_TOGGLE': {
+          const schedules = await getSchedules();
+          const schedule = schedules.find((s) => s.id === request.id);
+          if (!schedule) { sendResponse({ error: 'Planification introuvable' }); break; }
+          const enabled = Boolean(request.enabled);
+          await saveSchedules(schedules.map((s) => (s.id === request.id ? { ...s, enabled } : s)));
+          try {
+            if (enabled) chrome.alarms.create(alarmName(schedule.id), { periodInMinutes: schedule.periodInMinutes });
+            else await chrome.alarms.clear(alarmName(schedule.id));
+          } catch { /* ignore */ }
+          sendResponse({ success: true });
+          break;
+        }
+
+        case 'SCHEDULE_RUN_NOW': {
+          if (!tabId) { sendResponse({ error: 'No tab ID' }); break; }
+          const result = await runScheduledWorkflow(request.id, tabId);
+          sendResponse(result);
+          break;
+        }
+
+        case 'SCHEDULE_JOURNAL': {
+          const { scheduleJournal = [] } = await chrome.storage.local.get('scheduleJournal');
+          sendResponse({ success: true, journal: scheduleJournal });
+          break;
+        }
+
+        // F13 : stratégies administrateur
+        case 'ADMIN_POLICIES_GET':
+          sendResponse({ success: true, policies: await getAdminPolicies() });
+          break;
+
         default:
           sendResponse({ error: 'Unknown message type' });
       }
@@ -1105,36 +1480,80 @@ chrome.runtime.onConnect.addListener((port) => {
           case 'INIT':
             port.postMessage({ type: 'READY' });
             break;
-            
-          case 'MESSAGE':
-            const stream = await sendChatMessage(message.content, message.context, message.history);
-            
-            handleChatStream(
-              stream,
-              (chunk) => {
-                port.postMessage({ type: 'CHUNK', chunk });
-              },
-              (fullResponse) => {
-                conversationHistory.push({
-                  role: 'user',
-                  content: message.content
-                });
-                conversationHistory.push({
-                  role: 'assistant',
-                  content: fullResponse
-                });
-                
-                port.postMessage({ type: 'COMPLETE', response: fullResponse });
-              },
-              (error) => {
-                port.postMessage({ type: 'ERROR', error: error.message });
-              }
-            );
+
+          case 'PERMISSION_RESPONSE':
+            permissionBroker.resolve(message);
             break;
             
+          case 'MESSAGE': {
+            const generation = ++agentGeneration;
+            agentStop = false;
+            // Moteur local (prototype) : pas de clé API, la réponse vient de Vibe via l'hôte natif
+            const { engine } = await chrome.storage.local.get('engine');
+            if (stopPendingAgentMessage(port, generation)) break;
+            if (engine === 'local') {
+              configureLiveTools({ requestPermission: requestUserPermission, originalTask: message.content });
+              sendLocal(message.content, {
+                conversationId: message.conversationId ?? null,
+                history: message.history ?? [],
+                documents: message.documents ?? [],
+                onChunk: (chunk) => postAgentMessage(port, generation, { type: 'CHUNK', chunk }),
+                onDone: (full) => {
+                  stopAllWorkIndicators().then(() => postAgentMessage(port, generation, { type: 'COMPLETE', response: full }));
+                },
+                onError: (e) => {
+                  stopAllWorkIndicators().then(() => postAgentMessage(port, generation, { type: 'ERROR', error: e.message }));
+                },
+              });
+              break;
+            }
+            // Moteur Mistral : l'assistant répond, ou agit sur la page si la demande le demande
+            const { apiKey } = await getSettings();
+            if (stopPendingAgentMessage(port, generation)) break;
+            if (!apiKey) {
+              port.postMessage({ type: 'ERROR', error: 'Clé API Mistral requise (Paramètres).' });
+              break;
+            }
+            const abort = new AbortController();
+            agentAbort = abort;
+            // Documents de contexte joints au message (texte uniquement)
+            const docs = (message.documents ?? []).map(d => `--- Document : ${d.name} ---\n${d.text}`).join('\n\n');
+            runBrowserTask({
+              task: docs ? `${docs}\n\n${message.content}` : message.content,
+              history: message.history ?? [],
+              apiKey,
+              model: message.model || AGENT_MODEL,
+              allowTools: message.mode !== 'question',
+              emit: (text) => postAgentMessage(port, generation, { type: 'CHUNK', chunk: text + '\n' }),
+              shouldStop: () => agentStop,
+              signal: abort.signal,
+              requestPermission: requestUserPermission,
+              // F11 : enregistrement des actions rejouables pendant un workflow
+              onRecord: (step) => { if (recordingDraft && step) recordingDraft.steps.push(step); },
+            })
+              .then((final) => postAgentMessage(port, generation, { type: 'COMPLETE', response: final }))
+              .catch((e) => postAgentMessage(port, generation, { type: 'ERROR', error: e.message }))
+              .finally(() => { if (agentAbort === abort) agentAbort = null; });
+            break;
+          }
+
+          case 'STOP':
+            agentStop = true;
+            agentAbort?.abort();
+            stopLocal();
+            permissionBroker.disconnect(port);
+            void stopAllWorkIndicators();
+            break;
+
           case 'END':
-            chatPort = null;
+            agentGeneration += 1;
+            agentStop = true;
+            agentAbort?.abort();
+            stopLocal();
+            permissionBroker.disconnect(port);
+            void stopAllWorkIndicators();
             conversationHistory = [];
+            resetLocal();
             break;
         }
       } catch (error) {
@@ -1143,7 +1562,14 @@ chrome.runtime.onConnect.addListener((port) => {
     });
     
     port.onDisconnect.addListener(() => {
-      chatPort = null;
+      agentGeneration += 1;
+      agentStop = true;
+      agentAbort?.abort();
+      stopLocal();
+      resetLocal();
+      void stopAllWorkIndicators();
+      permissionBroker.disconnect(port);
+      if (chatPort === port) chatPort = null;
       conversationHistory = [];
     });
   }

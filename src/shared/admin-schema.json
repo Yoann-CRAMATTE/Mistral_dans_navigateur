@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "properties": {
+    "blockedSites": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Patterns de domaines bloqués en plus de la liste sensible (F4)."
+    },
+    "allowedSites": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Si non vide, SEUL ce périmètre est autorisé (allowlist, fail-closed)."
+    },
+    "lockWorkflowAuto": {
+      "type": "boolean",
+      "description": "Interdit l'exécution automatique des workflows (S7/S14)."
+    },
+    "lockSettings": {
+      "type": "boolean",
+      "description": "Verrouille la page d'options en lecture seule."
+    }
+  }
+}

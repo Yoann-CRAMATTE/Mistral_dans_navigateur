@@ -1,14 +1,18 @@
 {
   "manifest_version": 3,
   "name": "Vibe Browser",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Extension Chrome/Edge avec assistant Mistral - Discutez, agissez sur les pages, mémorisez votre profil et générez des documents",
   "permissions": [
     "storage",
     "scripting",
     "tabs",
     "activeTab",
-    "sidePanel"
+    "sidePanel",
+    "nativeMessaging",
+    "debugger",
+    "alarms",
+    "notifications"
   ],
   "host_permissions": [
     "http://*/*",
@@ -41,5 +45,8 @@
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+  },
+  "storage": {
+    "managed_schema": "src/shared/admin-schema.json"
   }
 }
