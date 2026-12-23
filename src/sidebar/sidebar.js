@@ -13,6 +13,7 @@ let isWaitingForResponse = false;
 let responseTimer = null;
 let pixelCat = null;
 let pixelCatHost = null;
+let pixelCatState = 'asleep';
 let currentTabId = null;
 let currentContext = null;
 let currentConversationId = null;
@@ -270,60 +271,126 @@ function stopResponseTimer() {
 }
 
 const PIXEL_CAT_SVG = `
-  <svg class="pixel-cat-svg" viewBox="0 0 16 16" width="32" height="32" shape-rendering="crispEdges" aria-hidden="true">
-    <g fill="#FA500F">
-      <rect x="1" y="8" width="3" height="2"/>
-      <rect x="0" y="6" width="2" height="3"/>
-      <rect x="5" y="1" width="2" height="3"/>
-      <rect x="11" y="1" width="2" height="3"/>
-      <rect x="4" y="10" width="9" height="2"/>
-    </g>
-    <g fill="#FFD800">
-      <rect x="5" y="3" width="8" height="6"/>
-      <rect x="4" y="7" width="9" height="6"/>
-      <rect x="6" y="2" width="1" height="2"/>
-      <rect x="11" y="2" width="1" height="2"/>
-    </g>
+  <svg class="pixel-cat-svg" viewBox="0 -7 16 17" width="32" height="34" shape-rendering="crispEdges" aria-hidden="true" data-eyes="open">
     <g fill="currentColor">
-      <rect x="7" y="5" width="1" height="1"/>
-      <rect x="11" y="5" width="1" height="1"/>
-      <rect class="cat-leg cat-leg-back" x="5" y="13" width="2" height="2"/>
-      <rect class="cat-leg cat-leg-front" x="11" y="13" width="2" height="2"/>
+      <rect x="3" y="0" width="1" height="1"/>
+      <rect x="10" y="0" width="1" height="1"/>
+      <rect x="3" y="1" width="2" height="1"/>
+      <rect x="9" y="1" width="2" height="1"/>
+      <rect x="3" y="2" width="8" height="1"/>
+      <rect x="2" y="3" width="10" height="1"/>
+      <rect x="2" y="4" width="2" height="1"/>
+      <rect x="5" y="4" width="4" height="1"/>
+      <rect x="10" y="4" width="2" height="1"/>
+      <rect x="2" y="5" width="2" height="1"/>
+      <rect x="5" y="5" width="4" height="1"/>
+      <rect x="10" y="5" width="2" height="1"/>
+      <rect x="2" y="6" width="4" height="1"/>
+      <rect x="8" y="6" width="4" height="1"/>
+      <rect x="2" y="7" width="10" height="1"/>
+      <rect x="1" y="8" width="3" height="2"/>
     </g>
-    <rect x="9" y="7" width="2" height="1" fill="#E10500"/>
-    <rect x="6" y="9" width="2" height="2" fill="#FA500F"/>
-  </svg>
-  <span class="cat-z cat-z-one">Z</span>
-  <span class="cat-z cat-z-two">Z</span>`;
+    <g class="cat-tail" fill="currentColor">
+      <rect x="13" y="1" width="2" height="1"/>
+      <rect x="14" y="2" width="1" height="6"/>
+      <rect x="13" y="8" width="2" height="1"/>
+    </g>
+    <g class="cat-paw" fill="currentColor">
+      <rect x="10" y="8" width="3" height="2"/>
+    </g>
+    <rect x="6" y="6" width="2" height="1" fill="#E10500"/>
+    <g class="cat-z cat-z-one">
+      <rect x="9" y="-6" width="3" height="1"/>
+      <rect x="11" y="-5" width="1" height="1"/>
+      <rect x="10" y="-4" width="1" height="1"/>
+      <rect x="9" y="-3" width="1" height="1"/>
+      <rect x="9" y="-2" width="3" height="1"/>
+    </g>
+    <g class="cat-z cat-z-two">
+      <rect x="13" y="-3" width="2" height="1"/>
+      <rect x="14" y="-2" width="1" height="1"/>
+      <rect x="13" y="-1" width="2" height="1"/>
+    </g>
+  </svg>`;
+
+const PIXEL_CAT_SLEEP_SVG = `
+  <svg class="pixel-cat-svg" viewBox="0 -7 16 17" width="32" height="34" shape-rendering="crispEdges" aria-hidden="true" data-eyes="closed">
+    <g fill="currentColor">
+      <rect x="3" y="0" width="1" height="1"/>
+      <rect x="10" y="0" width="1" height="1"/>
+      <rect x="3" y="1" width="2" height="1"/>
+      <rect x="9" y="1" width="2" height="1"/>
+      <rect x="3" y="2" width="8" height="1"/>
+      <rect x="2" y="3" width="10" height="1"/>
+      <rect x="2" y="4" width="10" height="1"/>
+      <rect x="2" y="5" width="1" height="1"/>
+      <rect x="5" y="5" width="4" height="1"/>
+      <rect x="11" y="5" width="1" height="1"/>
+      <rect x="2" y="6" width="4" height="1"/>
+      <rect x="8" y="6" width="4" height="1"/>
+      <rect x="2" y="7" width="10" height="1"/>
+      <rect x="1" y="8" width="3" height="2"/>
+    </g>
+    <g class="cat-tail" fill="currentColor">
+      <rect x="13" y="1" width="2" height="1"/>
+      <rect x="14" y="2" width="1" height="6"/>
+      <rect x="13" y="8" width="2" height="1"/>
+    </g>
+    <g class="cat-paw" fill="currentColor">
+      <rect x="10" y="8" width="3" height="2"/>
+    </g>
+    <rect x="6" y="6" width="2" height="1" fill="#E10500"/>
+    <g class="cat-z cat-z-one">
+      <rect x="9" y="-6" width="3" height="1"/>
+      <rect x="11" y="-5" width="1" height="1"/>
+      <rect x="10" y="-4" width="1" height="1"/>
+      <rect x="9" y="-3" width="1" height="1"/>
+      <rect x="9" y="-2" width="3" height="1"/>
+    </g>
+    <g class="cat-z cat-z-two">
+      <rect x="13" y="-3" width="2" height="1"/>
+      <rect x="14" y="-2" width="1" height="1"/>
+      <rect x="13" y="-1" width="2" height="1"/>
+    </g>
+  </svg>`;
 
 function ensurePixelCat() {
   if (pixelCat) return pixelCat;
   pixelCat = document.createElement('div');
   pixelCat.className = 'pixel-cat sleeping';
   pixelCat.setAttribute('aria-hidden', 'true');
-  pixelCat.innerHTML = PIXEL_CAT_SVG;
+  pixelCat.innerHTML = PIXEL_CAT_SLEEP_SVG;
+  pixelCatState = 'asleep';
   return pixelCat;
 }
 
 function movePixelCat(messageElement) {
   if (!messageElement) return null;
-  const content = messageElement.querySelector('.message-content');
-  if (!content) return null;
+  const bubble = messageElement.querySelector('.message-text') || messageElement.querySelector('.message-content');
+  if (!bubble) return null;
   const cat = ensurePixelCat();
   if (pixelCatHost && pixelCatHost !== messageElement) {
     pixelCatHost.classList.remove('cat-host');
   }
   pixelCatHost = messageElement;
   messageElement.classList.add('cat-host');
-  content.appendChild(cat);
+  bubble.appendChild(cat);
   cat.hidden = false;
   cat.className = 'pixel-cat walking';
+  if (pixelCatState !== 'awake') {
+    cat.innerHTML = PIXEL_CAT_SVG;
+    pixelCatState = 'awake';
+  }
   return cat;
 }
 
 function sleepPixelCat() {
   if (!pixelCat) return;
   pixelCat.className = 'pixel-cat sleeping';
+  if (pixelCatState !== 'asleep') {
+    pixelCat.innerHTML = PIXEL_CAT_SLEEP_SVG;
+    pixelCatState = 'asleep';
+  }
 }
 
 function hidePixelCat() {

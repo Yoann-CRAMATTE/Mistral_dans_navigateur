@@ -298,6 +298,7 @@ body {
   background: var(--bg-secondary);
   border-bottom-left-radius: 4px;
   color: var(--text-primary);
+  position: relative;
 }
 
 .message-time {
@@ -1626,32 +1627,29 @@ body {
 
 .pixel-cat {
   position: absolute;
-  top: -30px;
-  right: 14px;
+  top: -32px;
+  right: 10px;
   z-index: 2;
   width: 32px;
-  height: 32px;
+  height: 34px;
   pointer-events: none;
 }
 
 .pixel-cat-svg {
   display: block;
   width: 32px;
-  height: 32px;
+  height: 34px;
   color: var(--text-primary);
   image-rendering: pixelated;
 }
 
-.pixel-cat.walking {
-  animation: cat-walk 4s steps(24, end) infinite;
+/* Le chat reste perché sur le coin haut-droit de la bulle : il tapote de la patte et remue la queue. */
+.pixel-cat.walking .cat-paw {
+  animation: cat-paw-tap 0.45s steps(2, end) infinite alternate;
 }
 
-.pixel-cat.walking .cat-leg-front {
-  animation: cat-step 0.4s steps(2, end) infinite alternate;
-}
-
-.pixel-cat.walking .cat-leg-back {
-  animation: cat-step 0.4s steps(2, end) infinite alternate-reverse;
+.pixel-cat.walking .cat-tail {
+  animation: cat-tail-wag 0.8s steps(2, end) infinite alternate;
 }
 
 .pixel-cat.sleeping {
@@ -1659,23 +1657,8 @@ body {
 }
 
 .cat-z {
-  position: absolute;
-  color: var(--text-secondary);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
+  fill: var(--text-secondary);
   opacity: 0;
-}
-
-.cat-z-one {
-  top: -8px;
-  right: -2px;
-}
-
-.cat-z-two {
-  top: -16px;
-  right: 8px;
-  font-size: 8px;
 }
 
 .pixel-cat.sleeping .cat-z {
@@ -1690,23 +1673,24 @@ body {
   animation: cat-z 1.8s 0.3s ease-in-out infinite;
 }
 
-.chat-container[hidden] .pixel-cat {
+.chat-container[hidden] .pixel-cat,
+.chat-container[hidden] .pixel-cat * {
   animation-play-state: paused;
 }
 
-@keyframes cat-walk {
-  0%, 100% { transform: translateX(0); }
-  50% { transform: translateX(-64px); }
-}
-
-@keyframes cat-step {
+@keyframes cat-paw-tap {
   from { transform: translateY(0); }
   to { transform: translateY(-1px); }
 }
 
+@keyframes cat-tail-wag {
+  from { transform: translateX(0); }
+  to { transform: translateX(-1px); }
+}
+
 @keyframes cat-z {
   0%, 100% { transform: translateY(0); opacity: 0.45; }
-  50% { transform: translateY(-3px); opacity: 1; }
+  50% { transform: translateY(-1.5px); opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1714,12 +1698,8 @@ body {
     animation: none;
   }
 
-  .pixel-cat.walking {
-    animation: none;
-    transform: translateX(-24px);
-  }
-
-  .pixel-cat.walking .cat-leg,
+  .pixel-cat.walking .cat-paw,
+  .pixel-cat.walking .cat-tail,
   .pixel-cat.sleeping .cat-z {
     animation: none;
   }

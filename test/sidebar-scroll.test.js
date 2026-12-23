@@ -424,9 +424,21 @@ describe('Sidebar - chat pixel', () => {
         this.children.push(child);
       },
     };
-    const text = { children: [], appendChild(child) { this.children.push(child); } };
+    const text = {
+      children: [],
+      appendChild(child) {
+        if (child.parentElement) {
+          const siblings = child.parentElement.children;
+          const index = siblings.indexOf(child);
+          if (index >= 0) siblings.splice(index, 1);
+        }
+        child.parentElement = this;
+        this.children.push(child);
+      },
+    };
     return {
       content,
+      text,
       message: {
         classList: {
           add: (...names) => names.forEach((name) => classes.add(name)),
@@ -454,16 +466,19 @@ describe('Sidebar - chat pixel', () => {
     assert.strictEqual(cat.className, 'pixel-cat walking');
     assert.match(cat.innerHTML, /pixel-cat-svg/);
     assert.match(cat.innerHTML, /cat-z/);
+    assert.match(cat.innerHTML, /data-eyes="open"/);
     assert.strictEqual(first.message.classList.contains('cat-host'), true);
 
     context.sleepPixelCat();
     assert.strictEqual(cat.className, 'pixel-cat sleeping');
+    assert.match(cat.innerHTML, /data-eyes="closed"/);
 
     const moved = context.movePixelCat(second.message);
     assert.strictEqual(moved, cat);
     assert.strictEqual(cat.className, 'pixel-cat walking');
-    assert.strictEqual(first.content.children.length, 0);
-    assert.strictEqual(second.content.children.length, 1);
+    assert.match(cat.innerHTML, /data-eyes="open"/);
+    assert.strictEqual(first.text.children.length, 0);
+    assert.strictEqual(second.text.children.length, 1);
     assert.strictEqual(first.message.classList.contains('cat-host'), false);
     assert.strictEqual(second.message.classList.contains('cat-host'), true);
 
@@ -483,9 +498,8 @@ describe('Sidebar - chat pixel', () => {
     `, context);
 
     context.showPendingReply();
-    assert.strictEqual(assistant.content.children.length, 1);
-    const cat = assistant.content.children[0];
-    assert.strictEqual(cat.className, 'pixel-cat walking');
+    const cat = assistant.text.children.find((child) => child.className === 'pixel-cat walking');
+    assert.ok(cat, 'le chat doit être accroché à la bulle pendant l’attente');
 
     context.updateLoadingIndicator(false);
     assert.strictEqual(cat.className, 'pixel-cat sleeping');
@@ -494,7 +508,11 @@ describe('Sidebar - chat pixel', () => {
   it('dessine la bulle Vibe et prévoit le mouvement réduit', () => {
     const css = readFileSync(new URL('../src/sidebar/sidebar.css', import.meta.url), 'utf8');
     assert.match(css, /\.message\.assistant \.message-text\s*\{[^}]*background:\s*var\(--bg-secondary\)/s);
-    assert.match(css, /@keyframes cat-walk/);
+    assert.match(css, /\.message\.assistant \.message-text\s*\{[^}]*position:\s*relative/s);
+    assert.match(css, /@keyframes cat-paw-tap/);
+    assert.match(css, /@keyframes cat-tail-wag/);
+    assert.match(css, /\.pixel-cat\.walking \.cat-paw\s*\{[^}]*animation:/s);
+    assert.match(css, /\.pixel-cat\.walking \.cat-tail\s*\{[^}]*animation:/s);
     assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.pixel-cat/);
   });
 
