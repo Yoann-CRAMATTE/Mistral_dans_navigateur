@@ -39,6 +39,16 @@
 
 ## 🚀 Installation
 
+### Depuis une release (ZIP)
+
+1. **Télécharger le ZIP** de la dernière release : [GitHub Releases](https://github.com/Yoann-CRAMATTE/Mistral_dans_navigateur/releases)
+2. **Décompresser** le ZIP dans un dossier
+3. **Ouvrir Chrome/Edge** : `chrome://extensions/` ou `edge://extensions/`, puis activer le **mode développeur**
+4. **Charger l'extension non empaquetée** et sélectionner le dossier décompressé
+5. **Moteur local (compte Vibe)** : exécuter `native-host/install-native-host.sh` une fois, puis redémarrer le navigateur
+
+Pour reconstruire le ZIP soi-même : `npm run package` (génère `dist/vibe-browser-<version>.zip`).
+
 ### Mode Développeur
 
 1. **Cloner le dépôt** :

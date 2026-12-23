@@ -1,6 +1,6 @@
 {
   "name": "Vibe Browser",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "company": "EuropaSoft",
   "developer": "Yoann CRAMATTE",
   "website": "https://europasoft.eu",
@@ -8,6 +8,20 @@
   "copyright": "© 2026 EuropaSoft. Tous droits réservés.",
   "description": "Extension Chrome/Edge : assistant Mistral dans un panneau latéral. Discussion, historique, contexte de la page courante.",
   "changelog": [
+    {
+      "version": "2.0.0",
+      "date": "2026-12-23",
+      "changes": [
+        "Navigation ordinaire autorisée, actions engageantes (panier, commande) confirmées par l'utilisateur",
+        "Panneau d'autorisation par site (une fois / toujours), stratégies admin et liste de sites sensibles",
+        "Refus ou minimum essentiel des cookies, fermeture sûre des pop-ups et newsletters, y compris en iframe",
+        "Recherches multi-sources avec un onglet par site et tableau comparatif",
+        "Workflows rejouables avec approbation, multi-onglets, planification et raccourcis /nom",
+        "Stop fiable sur les moteurs Mistral et local (identifiant de tour, outils en vol acquittés)",
+        "Bulle Vibe avec chronomètre, chat pixel perché qui tapote de la patte et remue la queue, Z pixel au repos",
+        "Screening anti-injection de prompt (S13) et chiffrement du profil"
+      ]
+    },
     {
       "version": "1.0.0",
       "date": "2026-12-04",
