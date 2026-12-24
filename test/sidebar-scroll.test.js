@@ -26,6 +26,10 @@ function createElement(id) {
     dispatch(type) {
       for (const handler of handlers[type] || []) handler({ type, preventDefault() {} });
     },
+    dispatchEvent(event) {
+      this.dispatch(event && event.type ? event.type : event);
+      return true;
+    },
     setAttribute() {},
     removeAttribute() {},
     children: [],
@@ -50,7 +54,7 @@ function createElement(id) {
   return element;
 }
 
-function loadSidebar() {
+function loadSidebar(options = {}) {
   const elements = new Map();
   const getElement = (id) => {
     if (!elements.has(id)) elements.set(id, createElement(id));
@@ -73,14 +77,20 @@ function loadSidebar() {
       for (const listener of disconnectListeners) listener();
     },
   };
+  const storageSets = [];
   const chrome = {
     storage: {
-      local: { get: async () => ({}), set: async () => {} },
+      local: { get: async () => options.storage || {}, set: async (value) => { storageSets.push(value); } },
       onChanged: { addListener() {} },
     },
     runtime: { sendMessage: async () => ({}), connect: () => port },
     tabs: { query: async () => [] },
   };
+  class EventShim {
+    constructor(type) {
+      this.type = type;
+    }
+  }
   const context = vm.createContext({
     console,
     document,
@@ -90,9 +100,10 @@ function loadSidebar() {
     setTimeout,
     clearTimeout,
     Date,
+    Event: EventShim,
   });
   vm.runInContext(sidebarSource, context);
-  return { context, getElement, port };
+  return { context, getElement, port, storageSets };
 }
 
 function bottom(element) {
@@ -605,32 +616,166 @@ describe('Sidebar - chat de la zone de saisie', () => {
     return container.children.find((c) => String(c.className).startsWith('input-cat'));
   }
 
-  it('crée le chat endormi dans la zone de saisie, éveillé au focus puis rendormi au blur', () => {
+  function catPart(cat, cls) {
+    return cat.children.find((c) => String(c.className).includes(cls));
+  }
+
+  it('affiche le chat blanc animé éveillé au focus, immobile avec des Z endormi au blur', () => {
     const { context, getElement } = loadSidebar();
     context.setupEventListeners();
     const cat = findInputCat(getElement);
     assert.ok(cat, 'le chat de saisie doit être créé dans le conteneur de saisie');
     assert.strictEqual(cat.className, 'input-cat asleep');
-    assert.match(cat.innerHTML, /data-eyes="closed"/);
+    const gif = catPart(cat, 'input-cat-gif');
+    const still = catPart(cat, 'input-cat-still');
+    const zs = catPart(cat, 'input-cat-zs');
+    assert.ok(gif && still && zs, 'le chat doit avoir un GIF animé, une image fixe et des Z');
+    assert.match(gif.src, /cat-sitting-white\.gif/);
+    assert.match(still.src, /cat-sitting-white-still\.png/);
+    assert.strictEqual(gif.hidden, true, 'GIF masqué quand endormi');
+    assert.strictEqual(still.hidden, false, 'image fixe visible quand endormi');
+    assert.strictEqual(zs.hidden, false, 'Z visibles quand endormi');
+    assert.doesNotMatch(zs.innerHTML, />\s*[Zz]\s*</, 'pas de nœuds texte Z (pollution innerText)');
 
     getElement('messageInput').dispatch('focus');
     assert.strictEqual(cat.className, 'input-cat awake');
-    assert.match(cat.innerHTML, /data-eyes="open"/);
+    assert.strictEqual(gif.hidden, false, 'GIF animé visible éveillé');
+    assert.strictEqual(still.hidden, true);
+    assert.strictEqual(zs.hidden, true);
 
     getElement('messageInput').dispatch('input');
     assert.strictEqual(cat.className, 'input-cat awake');
 
     getElement('messageInput').dispatch('blur');
     assert.strictEqual(cat.className, 'input-cat asleep');
-    assert.match(cat.innerHTML, /data-eyes="closed"/);
+    assert.strictEqual(gif.hidden, true);
+    assert.strictEqual(still.hidden, false);
+    assert.strictEqual(zs.hidden, false);
   });
 
-  it('dessine le chat de saisie posé sur l’encadré, sans barre de séparation', () => {
+  it('dessine le chat blanc posé à droite de l’encadré, sans barre de séparation', () => {
     const css = readFileSync(new URL('../src/sidebar/sidebar.css', import.meta.url), 'utf8');
     assert.match(css, /\.chat-input-container\s*\{[^}]*position:\s*relative/s);
     assert.match(css, /\.chat-input-container\s*\{[^}]*border-top:\s*none/s);
     assert.match(css, /\.input-wrapper\s*\{[^}]*position:\s*relative/s);
     assert.match(css, /\.input-cat\s*\{[^}]*position:\s*absolute/s);
+    assert.match(css, /\.input-cat\s*\{[^}]*right:\s*\d+px/s, 'chat posé à droite');
+    assert.match(css, /\.input-cat-img\s*\{[^}]*image-rendering:\s*pixelated/s);
+    assert.match(css, /\.input-cat-img\s*\{[^}]*filter:\s*drop-shadow/s, 'contour du chat blanc sur thème clair');
+    assert.match(css, /\.input-cat-img\[hidden\]\s*\{[^}]*display:\s*none/s);
     assert.match(css, /\.response-timer\[hidden\]\s*\{[^}]*display:\s*none/s);
+  });
+});
+
+describe('Sidebar - menus mode et modèle', () => {
+  function findMenu(getElement, cls) {
+    const container = getElement('inputContainer');
+    return container.children.find((c) => String(c.className).includes(cls));
+  }
+  function findItem(menu, value) {
+    return menu.children.find((c) => c.value === value);
+  }
+  function pillPart(btn, cls) {
+    return btn.children.find((c) => String(c.className).includes(cls));
+  }
+
+  it('ouvre le menu mode au clic, sélectionne Question et mémorise', () => {
+    const { context, getElement, storageSets } = loadSidebar();
+    context.setupEventListeners();
+    const modeBtn = getElement('modeBtn');
+    const modeMenu = findMenu(getElement, 'tool-menu-mode');
+    const modelMenu = findMenu(getElement, 'tool-menu-model');
+    assert.ok(modeMenu && modelMenu, 'les deux menus doivent être créés');
+    assert.strictEqual(modeMenu.hidden, true);
+    assert.strictEqual(modelMenu.hidden, true);
+
+    modeBtn.dispatch('click');
+    assert.strictEqual(modeMenu.hidden, false, 'menu mode ouvert');
+    assert.strictEqual(modelMenu.hidden, true);
+
+    modeBtn.dispatch('click');
+    assert.strictEqual(modeMenu.hidden, true, 'second clic referme le menu');
+
+    modeBtn.dispatch('click');
+    const question = findItem(modeMenu, 'question');
+    assert.ok(question, 'item Question présent');
+    question.dispatch('click');
+    assert.strictEqual(getElement('modeSelect').value, 'question');
+    assert.strictEqual(modeMenu.hidden, true, 'menu refermé après sélection');
+    assert.match(modeBtn.title, /Question/);
+    assert.ok(storageSets.some((s) => s.chatMode === 'question'), 'mode persisté');
+  });
+
+  it('ouvre le menu modèle (ferme l’autre), sélectionne Large et met à jour la pilule', () => {
+    const { context, getElement, storageSets } = loadSidebar();
+    context.setupEventListeners();
+    const modeBtn = getElement('modeBtn');
+    const modelBtn = getElement('modelBtn');
+    const modeMenu = findMenu(getElement, 'tool-menu-mode');
+    const modelMenu = findMenu(getElement, 'tool-menu-model');
+
+    modeBtn.dispatch('click');
+    assert.strictEqual(modeMenu.hidden, false);
+    modelBtn.dispatch('click');
+    assert.strictEqual(modelMenu.hidden, false, 'menu modèle ouvert');
+    assert.strictEqual(modeMenu.hidden, true, 'un seul menu ouvert à la fois');
+
+    const large = findItem(modelMenu, 'mistral-large-latest');
+    assert.ok(large, 'item Mistral Large présent');
+    large.dispatch('click');
+    assert.strictEqual(getElement('modelSelect').value, 'mistral-large-latest');
+    assert.strictEqual(modelMenu.hidden, true);
+    assert.strictEqual(pillPart(modelBtn, 'model-btn-label').textContent, 'Mistral Large');
+    assert.match(pillPart(modelBtn, 'model-btn-icon').src, /icon-model-large\.svg/);
+    assert.match(modelBtn.title, /Mistral Large/);
+    assert.ok(storageSets.some((s) => s.model === 'mistral-large-latest'), 'modèle persisté');
+  });
+
+  it('affiche les icônes officielles des trois modèles dans le menu', () => {
+    const { context, getElement } = loadSidebar();
+    context.setupEventListeners();
+    const modelMenu = findMenu(getElement, 'tool-menu-model');
+    const icons = modelMenu.children.map((item) => {
+      const icon = item.children.find((c) => String(c.className).includes('tool-menu-icon'));
+      const img = icon && icon.children.find((c) => String(c.tagName) === 'IMG' || c.src);
+      return img ? img.src : (icon ? icon.innerHTML : '');
+    });
+    assert.ok(icons.some((s) => /icon-model-medium\.svg/.test(s)), 'icône Medium officielle');
+    assert.ok(icons.some((s) => /icon-model-small\.svg/.test(s)), 'icône Small officielle');
+    assert.ok(icons.some((s) => /icon-model-large\.svg/.test(s)), 'icône Large officielle');
+  });
+
+  it('restaure mode et modèle depuis le stockage et synchronise les boutons', async () => {
+    const { context, getElement } = loadSidebar({ storage: { chatMode: 'question', model: 'mistral-small-latest' } });
+    context.setupEventListeners();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.strictEqual(getElement('modeSelect').value, 'question');
+    assert.strictEqual(getElement('modelSelect').value, 'mistral-small-latest');
+    assert.match(getElement('modeBtn').title, /Question/);
+    assert.strictEqual(pillPart(getElement('modelBtn'), 'model-btn-label').textContent, 'Mistral Small');
+    assert.match(pillPart(getElement('modelBtn'), 'model-btn-icon').src, /icon-model-small\.svg/);
+  });
+
+  it('referme les menus via closeToolMenus', () => {
+    const { context, getElement } = loadSidebar();
+    context.setupEventListeners();
+    getElement('modeBtn').dispatch('click');
+    const modeMenu = findMenu(getElement, 'tool-menu-mode');
+    assert.strictEqual(modeMenu.hidden, false);
+    context.closeToolMenus();
+    assert.strictEqual(modeMenu.hidden, true);
+  });
+
+  it('prévoit les styles des menus, de la pilule et le correctif de débordement', () => {
+    const css = readFileSync(new URL('../src/sidebar/sidebar.css', import.meta.url), 'utf8');
+    assert.match(css, /\.input-tools\s*\{[^}]*min-width:\s*0/s, 'correctif débordement du bouton +');
+    assert.match(css, /\.model-btn\s*\{/, 'style de la pilule modèle');
+    assert.match(css, /\.tool-menu\s*\{[^}]*position:\s*absolute/s, 'menu en superposition');
+    assert.match(css, /\.tool-menu\[hidden\]\s*\{[^}]*display:\s*none/s);
+    const html = readFileSync(new URL('../src/sidebar/sidebar.html', import.meta.url), 'utf8');
+    assert.match(html, /id="modeBtn"/);
+    assert.match(html, /id="modelBtn"/);
+    assert.match(html, /id="modeSelect"[^>]*hidden/, 'select mode conservé mais masqué');
+    assert.match(html, /id="modelSelect"[^>]*hidden/, 'select modèle conservé mais masqué');
   });
 });
