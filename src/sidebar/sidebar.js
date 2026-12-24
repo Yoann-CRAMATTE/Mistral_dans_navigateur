@@ -10,6 +10,9 @@
 let chatPort = null;
 let conversationHistory = [];
 let isWaitingForResponse = false;
+// Texte brut accumulé pendant le streaming (null hors réponse en cours),
+// pour re-rendre le markdown complet à la fin.
+let pendingRawText = null;
 let responseTimer = null;
 let pixelCat = null;
 let pixelCatHost = null;
@@ -382,23 +385,17 @@ function ensurePixelCat() {
   return pixelCat;
 }
 
-function movePixelCat(messageElement) {
-  if (!messageElement) return null;
-  const bubble = messageElement.querySelector('.message-text') || messageElement.querySelector('.message-content');
-  if (!bubble) return null;
+// Le chat noir vit sur le coin haut-droit de la case de saisie.
+function hostPixelCatOnInput() {
   const cat = ensurePixelCat();
-  if (pixelCatHost && pixelCatHost !== messageElement) {
-    pixelCatHost.classList.remove('cat-host');
+  const container = elements.inputContainer;
+  if (!container) return null;
+  const host = container.querySelector?.('.input-wrapper') ?? container;
+  if (pixelCatHost !== host) {
+    host.appendChild(cat);
+    pixelCatHost = host;
   }
-  pixelCatHost = messageElement;
-  messageElement.classList.add('cat-host');
-  bubble.appendChild(cat);
   cat.hidden = false;
-  cat.className = 'pixel-cat walking';
-  if (pixelCatState !== 'awake') {
-    cat.innerHTML = PIXEL_CAT_SVG;
-    pixelCatState = 'awake';
-  }
   return cat;
 }
 
@@ -411,101 +408,21 @@ function sleepPixelCat() {
   }
 }
 
-function hidePixelCat() {
-  if (!pixelCat) return;
-  pixelCat.className = 'pixel-cat sleeping';
-  pixelCat.hidden = true;
-  pixelCatHost?.classList.remove('cat-host');
-  pixelCatHost = null;
-}
-
-// ============================================
-// Chat de la zone de saisie : chat blanc officiel Mistral
-// (GIF animé éveillé au focus / à la frappe, image fixe avec des Z sinon)
-// ============================================
-
-const INPUT_CAT_GIF = 'assets/cat-sitting-white.gif';
-const INPUT_CAT_STILL = 'assets/cat-sitting-white-still.png';
-const INPUT_CAT_ZS_SVG = `
-  <svg class="input-cat-zs-svg" viewBox="0 0 14 9" width="28" height="18" shape-rendering="crispEdges" aria-hidden="true">
-    <g fill="currentColor">
-      <rect x="0" y="0" width="5" height="1"/>
-      <rect x="4" y="1" width="1" height="1"/>
-      <rect x="3" y="2" width="1" height="1"/>
-      <rect x="2" y="3" width="1" height="1"/>
-      <rect x="1" y="4" width="1" height="1"/>
-      <rect x="0" y="5" width="5" height="1"/>
-      <rect x="8" y="2" width="4" height="1"/>
-      <rect x="11" y="3" width="1" height="1"/>
-      <rect x="10" y="4" width="1" height="1"/>
-      <rect x="9" y="5" width="1" height="1"/>
-      <rect x="8" y="6" width="4" height="1"/>
-    </g>
-  </svg>`;
-
-let inputCat = null;
-let inputCatGif = null;
-let inputCatStill = null;
-let inputCatZs = null;
-let inputCatState = 'asleep';
-let inputCatGifNonce = 0;
-
-function ensureInputCat() {
-  if (inputCat) return inputCat;
-  const container = elements.inputContainer;
-  if (!container) return null;
-  // Posé sur le coin haut-droit de l'encadré de saisie (input-wrapper).
-  const host = container.querySelector?.('.input-wrapper') ?? container;
-  inputCat = document.createElement('div');
-  inputCat.className = 'input-cat asleep';
-  inputCat.setAttribute('aria-hidden', 'true');
-
-  inputCatStill = document.createElement('img');
-  inputCatStill.className = 'input-cat-img input-cat-still';
-  inputCatStill.src = INPUT_CAT_STILL;
-  inputCatStill.alt = '';
-  inputCatStill.hidden = false;
-
-  inputCatGif = document.createElement('img');
-  inputCatGif.className = 'input-cat-img input-cat-gif';
-  inputCatGif.src = INPUT_CAT_GIF;
-  inputCatGif.alt = '';
-  inputCatGif.hidden = true;
-
-  inputCatZs = document.createElement('span');
-  inputCatZs.className = 'input-cat-zs';
-  inputCatZs.innerHTML = INPUT_CAT_ZS_SVG;
-  inputCatZs.hidden = false;
-
-  inputCat.appendChild(inputCatStill);
-  inputCat.appendChild(inputCatGif);
-  inputCat.appendChild(inputCatZs);
-  host.appendChild(inputCat);
-  inputCatState = 'asleep';
-  return inputCat;
-}
-
-// Éveillé au focus / à la frappe dans la zone de saisie, endormi sinon.
-function setInputCatAwake(awake) {
-  const cat = ensureInputCat();
+// Marche pendant que l'agent travaille, dort avec des Z sinon.
+function updatePixelCatState() {
+  const cat = hostPixelCatOnInput();
   if (!cat) return;
-  const next = awake ? 'awake' : 'asleep';
-  if (inputCatState === next) return;
-  inputCatState = next;
-  cat.className = `input-cat ${next}`;
-  if (awake) {
-    // Réassigner le src relance l'animation du GIF.
-    inputCatGifNonce += 1;
-    inputCatGif.src = `${INPUT_CAT_GIF}?w=${inputCatGifNonce}`;
-    inputCatGif.hidden = false;
-    inputCatStill.hidden = true;
-    inputCatZs.hidden = true;
+  if (isWaitingForResponse) {
+    cat.className = 'pixel-cat walking';
+    if (pixelCatState !== 'awake') {
+      cat.innerHTML = PIXEL_CAT_SVG;
+      pixelCatState = 'awake';
+    }
   } else {
-    inputCatGif.hidden = true;
-    inputCatStill.hidden = false;
-    inputCatZs.hidden = false;
+    sleepPixelCat();
   }
 }
+
 
 // ============================================
 // Menus mode / modèle : boutons icônes + menus larges.
@@ -792,6 +709,18 @@ function handleChatMessage(message) {
       const responseContent = message.response === 'Arrêté.'
         ? finalizeStoppedResponse(assistant)
         : message.response;
+      // Re-rendre le texte accumulé : le markdown (gras, tableaux) peut être coupé
+      // par les chunks. La checklist du plan est préservée.
+      if (message.response !== 'Arrêté.' && assistant && pendingRawText !== null) {
+        const textDiv = assistant.querySelector('.message-text');
+        if (textDiv) {
+          const planHtml = textDiv.querySelector('.agent-plan')?.outerHTML ?? '';
+          const raw = pendingRawText || responseContent;
+          textDiv.innerHTML = formatMessageContent(raw);
+          if (planHtml) textDiv.insertAdjacentHTML('afterbegin', planHtml);
+        }
+        pendingRawText = null;
+      }
       conversationHistory.push({
         role: 'assistant',
         content: responseContent
@@ -1056,13 +985,7 @@ function openConversation(conversation) {
       addReplyActions(element);
     }
   }
-  const lastAssistant = lastMessageOf('assistant');
-  if (lastAssistant) {
-    movePixelCat(lastAssistant);
-    sleepPixelCat();
-  } else {
-    hidePixelCat();
-  }
+  updatePixelCatState();
   hideHistory();
 }
 
@@ -1177,7 +1100,7 @@ async function deleteConversation(id) {
 function updateLoadingIndicator(show) {
   if (!show) {
     stopResponseTimer();
-    sleepPixelCat();
+    updatePixelCatState();
     const stopBtn = elements.stopButton;
     elements.loadingIndicator.appendChild(stopBtn);
     stopBtn.hidden = true;
@@ -1191,6 +1114,7 @@ function updateLoadingIndicator(show) {
 }
 
 function showPendingReply() {
+  pendingRawText = '';
   appendMessage('assistant', '', false);
   const message = lastMessageOf('assistant');
   message.classList.add('pending');
@@ -1201,7 +1125,7 @@ function showPendingReply() {
   const stopBtn = elements.stopButton;
   message.querySelector('.message-text').appendChild(stopBtn);
   stopBtn.hidden = false;
-  movePixelCat(message);
+  updatePixelCatState();
   scrollToBottom();
 }
 
@@ -1297,6 +1221,7 @@ function appendMessage(role, content, isStreaming = false) {
 }
 
 function appendMessageChunk(chunk) {
+  if (pendingRawText !== null) pendingRawText += chunk;
   appendMessage('assistant', chunk, true);
 }
 
@@ -1336,23 +1261,81 @@ function tickAgentPlanStep(index) {
 }
 
 function formatMessageContent(content) {
-  // Échapper le HTML
-  let formatted = escapeHtml(content);
-  
-  // Formater le code
+  return applyMarkdown(escapeHtml(content));
+}
+
+// Transforme du texte déjà échappé en HTML : code, gras, italique, tableaux.
+// Les blocs de code et le code en ligne sont mis de côté pour ne pas être
+// retouchés par le markdown, puis restaurés à la fin.
+function applyMarkdown(formatted) {
+  const stash = [];
+  const stashHtml = (html) => {
+    stash.push(html);
+    return `\u0000${stash.length - 1}\u0000`;
+  };
+
+  // Blocs de code
   formatted = formatted.replace(/```(\w*)\n?([\s\S]*?)```/g, (match, lang, code) => {
-    return `<pre><code class="language-${lang}">${escapeHtml(code.trim())}</code></pre>`;
+    return stashHtml(`<pre><code class="language-${lang}">${escapeHtml(code.trim())}</code></pre>`);
   });
-  
-  // Formater les lignes de code
-  formatted = formatted.replace(/`([^`]+)`/g, '<code>$1</code>');
-  
-  // Formater les séparateurs
+
+  // Code en ligne
+  formatted = formatted.replace(/`([^`]+)`/g, (match, code) => stashHtml(`<code>${code}</code>`));
+
+  // Gras puis italique
+  formatted = formatted.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  formatted = formatted.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+
+  // Tableaux markdown : ligne | ... | suivie d'une ligne de séparation | --- |
+  formatted = renderMarkdownTables(formatted, stashHtml);
+
+  // Séparateurs
   formatted = formatted.replace(/\n\n\n/g, '<br><br>');
   formatted = formatted.replace(/\n\n/g, '<br>');
   formatted = formatted.replace(/\n/g, '<br>');
-  
-  return formatted;
+
+  // Restaurer les blocs mis de côté
+  return formatted.replace(/\u0000(\d+)\u0000/g, (match, index) => stash[Number(index)]);
+}
+
+// Convertit les tableaux markdown (lignes | ... | + séparation | --- |) en <table>.
+function renderMarkdownTables(text, stashHtml) {
+  const lines = text.split('\n');
+  const isRow = (line) => line.trim().startsWith('|');
+  const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+  const isSeparator = (line) => {
+    const parts = cells(line);
+    return parts.length > 0 && parts.every((c) => /^:?-+:?$/.test(c));
+  };
+
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (isRow(lines[i]) && i + 1 < lines.length && isSeparator(lines[i + 1])) {
+      const header = cells(lines[i]);
+      const rows = [];
+      let j = i + 2;
+      while (j < lines.length && isRow(lines[j])) {
+        rows.push(cells(lines[j]));
+        j += 1;
+      }
+      let html = '<table class="md-table"><thead><tr>';
+      for (const h of header) html += `<th>${h}</th>`;
+      html += '</tr></thead><tbody>';
+      for (const row of rows) {
+        html += '<tr>';
+        for (const c of row) html += `<td>${c}</td>`;
+        html += '</tr>';
+      }
+      html += '</tbody></table>';
+      out.push(stashHtml(html));
+      i = j;
+    } else {
+      out.push(lines[i]);
+      i += 1;
+    }
+  }
+  return out.join('\n');
 }
 
 function escapeHtml(text) {
@@ -1654,12 +1637,10 @@ function setupEventListeners() {
 
   // Resize de l'input
   elements.messageInput.addEventListener('input', resizeInput);
-  // Chat de la zone de saisie : éveillé au focus et à la frappe, endormi sinon
-  ensureInputCat();
+  // Chat noir de la case de saisie : marche pendant que l'agent travaille, dort sinon
+  hostPixelCatOnInput();
+  updatePixelCatState();
   setupToolMenus();
-  elements.messageInput.addEventListener('focus', () => setInputCatAwake(true));
-  elements.messageInput.addEventListener('blur', () => setInputCatAwake(false));
-  elements.messageInput.addEventListener('input', () => setInputCatAwake(true));
   elements.messageInput.addEventListener('paste', resizeInput);
   
   // Utiliser la page comme contexte
@@ -1685,7 +1666,7 @@ function setupEventListeners() {
       isWaitingForResponse = false;
       enableInput(true);
       hidePermissionCard();
-      hidePixelCat();
+      updatePixelCatState();
       elements.chatMessages.innerHTML = '';
       conversationHistory = [];
       currentConversationId = null;

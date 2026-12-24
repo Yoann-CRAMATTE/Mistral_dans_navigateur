@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 
 import { installBrowserMock, createToolContext } from './helpers/browser-mock.js';
-import { runTool, runLiveTool, configureLiveTools, runBrowserTask, parsePlan, SYSTEM_PROMPT } from '../src/background/browser-agent.js';
+import { runTool, runLiveTool, configureLiveTools, runBrowserTask, parsePlan, detectBrokenPage, SYSTEM_PROMPT } from '../src/background/browser-agent.js';
 import { listSitePermissions } from '../src/shared/site-access.js';
 import { stopAllWorkIndicators } from '../src/background/work-indicator.js';
 
@@ -766,5 +766,61 @@ describe('Agent navigateur - ouverture automatique et groupe d’onglets', () =>
   it('le manifest déclare la permission tabGroups', () => {
     const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
     assert.ok(manifest.permissions.includes('tabGroups'), 'permission tabGroups présente');
+  });
+});
+
+describe('Agent navigateur - boucle de contrôle', () => {
+  it('detectBrokenPage repère les pages d’erreur et les pages vides', () => {
+    assert.strictEqual(detectBrokenPage('Introuvable\nL’URL demandée est introuvable sur ce serveur.').broken, true);
+    assert.strictEqual(detectBrokenPage('OUPS ! Mauvaise route. On vous remet dans le bon sens ?').broken, true);
+    assert.strictEqual(detectBrokenPage('Error 404 Not Found').broken, true);
+    assert.strictEqual(detectBrokenPage('').broken, true, 'page vide');
+    assert.strictEqual(detectBrokenPage('(page sans texte)').broken, true);
+    assert.strictEqual(detectBrokenPage('Court').broken, false, 'texte court mais réel : pas un motif d’erreur');
+  });
+
+  it('detectBrokenPage laisse passer une page normale, même avec « 404 » loin dans l’article', () => {
+    const article = 'Guide des pneus '.repeat(60) + ' 404 est un code HTTP connu. ' + 'Fin de l’article. '.repeat(20);
+    assert.strictEqual(detectBrokenPage(article).broken, false, 'le motif hors des 800 premiers caractères est ignoré');
+    assert.strictEqual(detectBrokenPage('Liste des pneus 205/55 R16 avec prix et disponibilités pour chaque marque. '.repeat(3)).broken, false);
+  });
+
+  it('get_page_text signale une page en erreur au lieu de transmettre son contenu', async () => {
+    installBrowserMock([{
+      id: 1,
+      url: 'https://shop.example/produit',
+      active: true,
+      pageText: 'Introuvable\nL’URL demandée est introuvable sur ce serveur.',
+    }]);
+    const ctx = createToolContext({ originalTask: 'Vérifie le prix du pneu' });
+
+    const result = await runTool('get_page_text', {}, ctx);
+
+    assert.match(result.text, /PAGE EN ERREUR/, 'avertissement explicite pour le modèle');
+    assert.match(result.text, /ne pas utiliser|N'utilise pas/i);
+    assert.strictEqual(result.error, true);
+    assert.doesNotMatch(result.text, /L’URL demandée est introuvable sur ce serveur\.$/, 'le contenu brut n’est pas transmis tel quel');
+  });
+
+  it('get_page_text transmet normalement une page saine', async () => {
+    installBrowserMock([{
+      id: 1,
+      url: 'https://shop.example/produit',
+      active: true,
+      pageText: 'Pneu Xlent 4Season AS457 en 175/65 R14 : 42,47 €. Stock disponible. Livraison sous 3 jours. Garantie 2 ans.',
+    }]);
+    const ctx = createToolContext({ originalTask: 'Vérifie le prix du pneu' });
+
+    const result = await runTool('get_page_text', {}, ctx);
+
+    assert.doesNotMatch(result.text, /PAGE EN ERREUR/);
+    assert.match(result.text, /42,47 €/);
+  });
+
+  it('le prompt système impose la boucle de contrôle et l’interdiction d’inventer', () => {
+    assert.match(SYSTEM_PROMPT, /boucle de contrôle/i);
+    assert.match(SYSTEM_PROMPT, /n'invente jamais/i);
+    assert.match(SYSTEM_PROMPT, /page active/i, 'lire la page active d’abord');
+    assert.match(SYSTEM_PROMPT, /PAGE EN ERREUR/, 'exploiter le signal de l’outil');
   });
 });

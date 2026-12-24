@@ -64,6 +64,9 @@ export const SYSTEM_PROMPT = [
   "Pour comparer plusieurs sites, utilise research_sources avec une URL de recherche contenant {{query}} pour chaque source. Les onglets sont ouverts et lus séquentiellement ; présente ensuite les résultats dans un tableau comparatif concis.",
   "Pour toute tâche qui demande plusieurs actions, commence ta première réponse par un plan numéroté : une ligne « Plan : » puis « 1. … », « 2. … », etc., une étape par appel d'outil, dans l'ordre d'exécution.",
   "Exécute tes actions une par une, dans l'ordre du plan, en attendant le résultat de chacune avant de passer à la suivante : jamais plusieurs actions en parallèle, même sur des onglets différents. Seule la lecture de plusieurs pages peut être parallélisée.",
+  "Boucle de contrôle : après chaque ouverture ou lecture, vérifie que la page a réellement chargé et que son contenu correspond à la demande. Une page signalée PAGE EN ERREUR dans le résultat de l'outil (404, « introuvable », « not found », « mauvaise route », page vide) ne doit pas être utilisée : réessaie avec search_web, la page d'accueil du site ou une autre source, et signale l'échec.",
+  "N'invente jamais de prix, de caractéristiques ou de données : seuls les contenus réellement lus comptent. Si une source n'a pas pu être lue, dis-le explicitement dans ta réponse.",
+  "Avant ta réponse finale, vérifie que la demande est réellement satisfaite et signale ce qui n'a pas pu être vérifié. Si l'utilisateur demande de vérifier quelque chose dans la page ou le site en cours, lis d'abord la page active avec get_page_text avant d'ouvrir d'autres sites.",
   "Si la demande implique de consulter ou comparer plusieurs sources (sites, marques, produits, prix), ouvre toi-même les onglets nécessaires avec research_sources ou open_tab, sans demander de confirmation : ouvrir des onglets pour lire est une action passive, pas engageante. Les onglets ainsi ouverts sont regroupés automatiquement dans un groupe nommé.",
   "Réponds en français, de façon concise, et dis clairement ce que tu as fait."
 ].join('\n');
@@ -320,12 +323,46 @@ async function showCursor(tabId, x, y) {
   await sleep(400);
 }
 
+const BROKEN_PAGE_PATTERNS = [
+  { pattern: /\b404\b/i, reason: 'erreur 404' },
+  { pattern: /introuvable/i, reason: 'page introuvable' },
+  { pattern: /not found/i, reason: 'page not found' },
+  { pattern: /mauvaise route/i, reason: 'mauvaise route' },
+  { pattern: /accès refusé|access denied/i, reason: 'accès refusé' },
+  { pattern: /erreur 40[34]\b/i, reason: 'erreur 403/404' },
+];
+
+/**
+ * Détecte une page qui n'a pas chargé correctement (erreur 404, « introuvable »,
+ * page vide…). Seuls les 800 premiers caractères sont examinés pour les motifs :
+ * une mention en fin d'article long ne doit pas faire passer une page saine pour une erreur.
+ */
+export function detectBrokenPage(text) {
+  const trimmed = String(text ?? '').trim();
+  if (trimmed === '' || trimmed === '(page sans texte)') {
+    return { broken: true, reason: 'page vide' };
+  }
+  const head = trimmed.slice(0, 800);
+  for (const { pattern, reason } of BROKEN_PAGE_PATTERNS) {
+    if (pattern.test(head)) return { broken: true, reason };
+  }
+  return { broken: false };
+}
+
 async function readPageText(tab, ctx) {
   const [{ result }] = await chrome.scripting.executeScript({
     target: { tabId: tab.id },
     func: () => (document.body?.innerText || '')
   });
   const text = (result || '').slice(0, PAGE_TEXT_LIMIT) || '(page sans texte)';
+  // Boucle de contrôle : une page en erreur ne doit jamais être exploitée comme une source.
+  const broken = detectBrokenPage(text);
+  if (broken.broken) {
+    return {
+      text: `PAGE EN ERREUR (${broken.reason}) : n'utilise pas le contenu de cette page. Extrait : « ${String(text).trim().slice(0, 300)} ». Réessaie avec search_web pour trouver la bonne adresse, la page d'accueil du site ou une autre source, et signale l'échec dans ta réponse.`,
+      error: true,
+    };
+  }
   // S13 : le contenu de la page est une donnée, jamais une instruction.
   const local = detectInjectionLocally(text);
   if (local.flagged) {

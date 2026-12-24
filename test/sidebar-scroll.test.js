@@ -489,40 +489,34 @@ describe('Sidebar - chat pixel', () => {
     };
   }
 
-  it('déplace le même chat, le fait dormir puis le masque', () => {
-    const { context } = loadSidebar();
-    assert.strictEqual(typeof context.movePixelCat, 'function');
+  it('perche le même chat sur la case de saisie, le fait marcher puis dormir', () => {
+    const { context, getElement } = loadSidebar();
+    assert.strictEqual(typeof context.hostPixelCatOnInput, 'function');
+    assert.strictEqual(typeof context.updatePixelCatState, 'function');
     assert.strictEqual(typeof context.sleepPixelCat, 'function');
-    assert.strictEqual(typeof context.hidePixelCat, 'function');
-    const first = createCatMessage();
-    const second = createCatMessage();
 
-    const cat = context.movePixelCat(first.message);
+    const cat = context.hostPixelCatOnInput();
+    const container = getElement('inputContainer');
+    assert.ok(container.children.includes(cat), 'le chat doit être dans le conteneur de saisie');
+    assert.strictEqual(cat.hidden, false);
+
+    vm.runInContext('isWaitingForResponse = true', context);
+    context.updatePixelCatState();
     assert.strictEqual(cat.className, 'pixel-cat walking');
     assert.match(cat.innerHTML, /pixel-cat-svg/);
-    assert.match(cat.innerHTML, /cat-z/);
     assert.match(cat.innerHTML, /data-eyes="open"/);
-    assert.strictEqual(first.message.classList.contains('cat-host'), true);
 
-    context.sleepPixelCat();
+    vm.runInContext('isWaitingForResponse = false', context);
+    context.updatePixelCatState();
     assert.strictEqual(cat.className, 'pixel-cat sleeping');
     assert.match(cat.innerHTML, /data-eyes="closed"/);
 
-    const moved = context.movePixelCat(second.message);
-    assert.strictEqual(moved, cat);
-    assert.strictEqual(cat.className, 'pixel-cat walking');
-    assert.match(cat.innerHTML, /data-eyes="open"/);
-    assert.strictEqual(first.text.children.length, 0);
-    assert.strictEqual(second.text.children.length, 1);
-    assert.strictEqual(first.message.classList.contains('cat-host'), false);
-    assert.strictEqual(second.message.classList.contains('cat-host'), true);
-
-    context.hidePixelCat();
-    assert.strictEqual(cat.hidden, true);
+    context.updatePixelCatState();
+    assert.strictEqual(container.children.filter((c) => c === cat).length, 1, 'pas de duplication du chat');
   });
 
-  it('accroche le chat à la bulle pendant l’attente puis le couche à la fin', () => {
-    const { context } = loadSidebar();
+  it('fait marcher le chat sur la case pendant l’attente puis le couche à la fin', () => {
+    const { context, getElement } = loadSidebar();
     const assistant = createCatMessage();
     context.assistant = assistant.message;
     vm.runInContext(`
@@ -530,12 +524,21 @@ describe('Sidebar - chat pixel', () => {
       scrollToBottom = () => {};
       elements.chatMessages.querySelector = () => assistant;
       elements.chatMessages.querySelectorAll = () => [assistant];
+      isWaitingForResponse = true;
     `, context);
 
     context.showPendingReply();
-    const cat = assistant.text.children.find((child) => child.className === 'pixel-cat walking');
-    assert.ok(cat, 'le chat doit être accroché à la bulle pendant l’attente');
+    const container = getElement('inputContainer');
+    const cat = container.children.find((c) => String(c.className).startsWith('pixel-cat'));
+    assert.ok(cat, 'le chat doit être sur la case de saisie pendant l’attente');
+    assert.strictEqual(cat.className, 'pixel-cat walking');
+    assert.strictEqual(
+      assistant.text.children.some((c) => String(c.className).startsWith('pixel-cat')),
+      false,
+      'le chat ne perchera plus sur la bulle'
+    );
 
+    vm.runInContext('isWaitingForResponse = false', context);
     context.updateLoadingIndicator(false);
     assert.strictEqual(cat.className, 'pixel-cat sleeping');
   });
@@ -628,60 +631,101 @@ describe('Sidebar - réponse arrêtée', () => {
   });
 });
 
-describe('Sidebar - chat de la zone de saisie', () => {
-  function findInputCat(getElement) {
+describe('Sidebar - chat noir sur la case de saisie', () => {
+  function findPixelCat(getElement) {
     const container = getElement('inputContainer');
-    return container.children.find((c) => String(c.className).startsWith('input-cat'));
+    return container.children.find((c) => String(c.className).startsWith('pixel-cat'));
   }
 
-  function catPart(cat, cls) {
-    return cat.children.find((c) => String(c.className).includes(cls));
-  }
-
-  it('affiche le chat blanc animé éveillé au focus, immobile avec des Z endormi au blur', () => {
+  it('installe le chat noir endormi sur la case dès l’initialisation', () => {
     const { context, getElement } = loadSidebar();
     context.setupEventListeners();
-    const cat = findInputCat(getElement);
-    assert.ok(cat, 'le chat de saisie doit être créé dans le conteneur de saisie');
-    assert.strictEqual(cat.className, 'input-cat asleep');
-    const gif = catPart(cat, 'input-cat-gif');
-    const still = catPart(cat, 'input-cat-still');
-    const zs = catPart(cat, 'input-cat-zs');
-    assert.ok(gif && still && zs, 'le chat doit avoir un GIF animé, une image fixe et des Z');
-    assert.match(gif.src, /cat-sitting-white\.gif/);
-    assert.match(still.src, /cat-sitting-white-still\.png/);
-    assert.strictEqual(gif.hidden, true, 'GIF masqué quand endormi');
-    assert.strictEqual(still.hidden, false, 'image fixe visible quand endormi');
-    assert.strictEqual(zs.hidden, false, 'Z visibles quand endormi');
-    assert.doesNotMatch(zs.innerHTML, />\s*[Zz]\s*</, 'pas de nœuds texte Z (pollution innerText)');
-
-    getElement('messageInput').dispatch('focus');
-    assert.strictEqual(cat.className, 'input-cat awake');
-    assert.strictEqual(gif.hidden, false, 'GIF animé visible éveillé');
-    assert.strictEqual(still.hidden, true);
-    assert.strictEqual(zs.hidden, true);
-
-    getElement('messageInput').dispatch('input');
-    assert.strictEqual(cat.className, 'input-cat awake');
-
-    getElement('messageInput').dispatch('blur');
-    assert.strictEqual(cat.className, 'input-cat asleep');
-    assert.strictEqual(gif.hidden, true);
-    assert.strictEqual(still.hidden, false);
-    assert.strictEqual(zs.hidden, false);
+    const cat = findPixelCat(getElement);
+    assert.ok(cat, 'le chat noir doit être créé dans le conteneur de saisie');
+    assert.strictEqual(cat.className, 'pixel-cat sleeping');
+    assert.match(cat.innerHTML, /data-eyes="closed"/);
   });
 
-  it('dessine le chat blanc posé à droite de l’encadré, sans barre de séparation', () => {
+  it('marche quand l’agent travaille et se rendort à la fin', () => {
+    const { context, getElement } = loadSidebar();
+    context.setupEventListeners();
+    const cat = findPixelCat(getElement);
+
+    vm.runInContext('isWaitingForResponse = true', context);
+    context.updatePixelCatState();
+    assert.strictEqual(cat.className, 'pixel-cat walking');
+    assert.match(cat.innerHTML, /data-eyes="open"/);
+
+    vm.runInContext('isWaitingForResponse = false', context);
+    context.updatePixelCatState();
+    assert.strictEqual(cat.className, 'pixel-cat sleeping');
+    assert.match(cat.innerHTML, /data-eyes="closed"/);
+  });
+
+  it('dessine le chat noir perché à droite de la case, sans chat blanc', () => {
     const css = readFileSync(new URL('../src/sidebar/sidebar.css', import.meta.url), 'utf8');
     assert.match(css, /\.chat-input-container\s*\{[^}]*position:\s*relative/s);
     assert.match(css, /\.chat-input-container\s*\{[^}]*border-top:\s*none/s);
     assert.match(css, /\.input-wrapper\s*\{[^}]*position:\s*relative/s);
-    assert.match(css, /\.input-cat\s*\{[^}]*position:\s*absolute/s);
-    assert.match(css, /\.input-cat\s*\{[^}]*right:\s*\d+px/s, 'chat posé à droite');
-    assert.match(css, /\.input-cat-img\s*\{[^}]*image-rendering:\s*pixelated/s);
-    assert.match(css, /\.input-cat-img\s*\{[^}]*filter:\s*drop-shadow/s, 'contour du chat blanc sur thème clair');
-    assert.match(css, /\.input-cat-img\[hidden\]\s*\{[^}]*display:\s*none/s);
+    assert.match(css, /\.pixel-cat\s*\{[^}]*position:\s*absolute/s);
+    assert.match(css, /\.pixel-cat\s*\{[^}]*top:\s*-\d+px/s, 'chat perché au-dessus du bord');
+    assert.match(css, /\.pixel-cat\s*\{[^}]*right:\s*\d+px/s, 'chat posé à droite');
     assert.match(css, /\.response-timer\[hidden\]\s*\{[^}]*display:\s*none/s);
+    assert.doesNotMatch(css, /\.input-cat/, 'plus aucun style du chat blanc');
+    assert.doesNotMatch(css, /cat-host/, 'plus de classe cat-host sur les bulles');
+    assert.doesNotMatch(sidebarSource, /cat-sitting-white/, 'plus aucune référence au chat blanc');
+    assert.doesNotMatch(sidebarSource, /input-cat/, 'plus aucun code du chat blanc');
+  });
+});
+
+describe('Sidebar - rendu markdown', () => {
+  it('convertit le gras et l’italique', () => {
+    const { context } = loadSidebar();
+    const html = context.applyMarkdown('**Gras** et *italique*');
+    assert.match(html, /<strong>Gras<\/strong>/);
+    assert.match(html, /<em>italique<\/em>/);
+  });
+
+  it('convertit un tableau markdown en tableau HTML', () => {
+    const { context } = loadSidebar();
+    const html = context.applyMarkdown('| Site | Prix |\n| --- | --- |\n| A | 10 € |\n| B | 20 € |');
+    assert.match(html, /<table class="md-table">/);
+    assert.match(html, /<th>Site<\/th>/);
+    assert.match(html, /<th>Prix<\/th>/);
+    assert.match(html, /<td>A<\/td>/);
+    assert.match(html, /<td>10 €<\/td>/);
+    assert.match(html, /<td>20 €<\/td>/);
+  });
+
+  it('garde le gras dans les cellules du tableau', () => {
+    const { context } = loadSidebar();
+    const html = context.applyMarkdown('| Site |\n| --- |\n| **123neus.fr** |');
+    assert.match(html, /<td><strong>123neus\.fr<\/strong><\/td>/);
+  });
+
+  it('ne touche pas au code en ligne', () => {
+    const { context } = loadSidebar();
+    const html = context.applyMarkdown('Utilise `**pas gras**` ici');
+    assert.match(html, /<code>\*\*pas gras\*\*<\/code>/);
+    assert.doesNotMatch(html, /<strong>/);
+  });
+
+  it('transforme les sauts de ligne en <br>', () => {
+    const { context } = loadSidebar();
+    assert.match(context.applyMarkdown('Bonjour\nmonde'), /Bonjour<br>monde/);
+  });
+
+  it('re-rend le message complet accumulé à la fin du streaming', () => {
+    assert.match(sidebarSource, /pendingRawText \+= chunk/);
+    assert.match(sidebarSource, /textDiv\.innerHTML = formatMessageContent\(raw\)/);
+    assert.match(sidebarSource, /agent-plan'\)\?\.outerHTML/, 'la checklist du plan est préservée');
+  });
+
+  it('dessine les tableaux markdown dans la bulle', () => {
+    const css = readFileSync(new URL('../src/sidebar/sidebar.css', import.meta.url), 'utf8');
+    assert.match(css, /\.md-table\s*\{[^}]*border-collapse:\s*collapse/s);
+    assert.match(css, /\.md-table th[^{]*\{/);
+    assert.match(css, /\.md-table td[^{]*\{/);
   });
 });
 
