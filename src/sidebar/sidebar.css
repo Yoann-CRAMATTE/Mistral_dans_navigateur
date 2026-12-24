@@ -1666,6 +1666,20 @@ body {
   display: none;
 }
 
+/* Chat de saisie posé directement sur l'encadré de saisie : plus de barre de séparation */
+.chat-input-container {
+  border-top: none;
+}
+
+.input-wrapper {
+  position: relative;
+}
+
+.input-cat {
+  top: -24px;
+  left: 16px;
+}
+
 .message-text > .btn-stop {
   float: right;
   margin: 0 0 6px 8px;

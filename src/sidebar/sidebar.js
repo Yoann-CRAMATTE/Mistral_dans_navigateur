@@ -470,11 +470,13 @@ function ensureInputCat() {
   if (inputCat) return inputCat;
   const container = elements.inputContainer;
   if (!container) return null;
+  // Posé directement sur l'encadré de saisie (input-wrapper), plus sur la barre de séparation.
+  const host = container.querySelector?.('.input-wrapper') ?? container;
   inputCat = document.createElement('div');
   inputCat.className = 'input-cat asleep';
   inputCat.setAttribute('aria-hidden', 'true');
   inputCat.innerHTML = INPUT_CAT_ASLEEP_SVG;
-  container.appendChild(inputCat);
+  host.appendChild(inputCat);
   inputCatState = 'asleep';
   return inputCat;
 }

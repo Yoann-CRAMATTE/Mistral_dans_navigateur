@@ -625,9 +625,11 @@ describe('Sidebar - chat de la zone de saisie', () => {
     assert.match(cat.innerHTML, /data-eyes="closed"/);
   });
 
-  it('dessine le chat de saisie perché sur la séparation', () => {
+  it('dessine le chat de saisie posé sur l’encadré, sans barre de séparation', () => {
     const css = readFileSync(new URL('../src/sidebar/sidebar.css', import.meta.url), 'utf8');
     assert.match(css, /\.chat-input-container\s*\{[^}]*position:\s*relative/s);
+    assert.match(css, /\.chat-input-container\s*\{[^}]*border-top:\s*none/s);
+    assert.match(css, /\.input-wrapper\s*\{[^}]*position:\s*relative/s);
     assert.match(css, /\.input-cat\s*\{[^}]*position:\s*absolute/s);
     assert.match(css, /\.response-timer\[hidden\]\s*\{[^}]*display:\s*none/s);
   });
