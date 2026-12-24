@@ -14,6 +14,7 @@ function createElement(id) {
     textContent: '',
     value: '',
     disabled: false,
+    style: {},
     scrollHeight: 1200,
     clientHeight: 200,
     options: [],
@@ -212,7 +213,7 @@ describe('Sidebar - chronomètre de réponse', () => {
     assert.strictEqual(context.formatResponseDuration(3661000), '1 h 01 min');
   });
 
-  it('affiche le temps écoulé puis fige le temps total', () => {
+  it('affiche le temps écoulé puis masque le chronomètre à la fin', () => {
     const { context } = loadSidebar();
     assert.strictEqual(typeof context.startResponseTimer, 'function');
     assert.strictEqual(typeof context.stopResponseTimer, 'function');
@@ -231,11 +232,11 @@ describe('Sidebar - chronomètre de réponse', () => {
     clock.now = 4000;
     context.stopResponseTimer();
     assert.strictEqual(clock.cleared, true);
-    assert.strictEqual(timer.className, 'response-timer complete');
-    assert.strictEqual(timer.textContent, 'Temps total : 3,0 s');
+    assert.strictEqual(timer.hidden, true);
+    assert.strictEqual(timer.textContent, '');
 
     context.stopResponseTimer();
-    assert.strictEqual(timer.textContent, 'Temps total : 3,0 s');
+    assert.strictEqual(timer.hidden, true);
   });
 
   it('démarre à l’envoi et s’arrête sur la réponse finale', async () => {
@@ -276,7 +277,8 @@ describe('Sidebar - chronomètre de réponse', () => {
     clock.now = 5000;
     context.handleChatMessage({ type: 'COMPLETE', response: 'Terminé' });
     assert.strictEqual(clock.cleared, true);
-    assert.strictEqual(timer.textContent, 'Temps total : 4,0 s');
+    assert.strictEqual(timer.hidden, true);
+    assert.strictEqual(timer.textContent, '');
   });
 
   it('arrête le chronomètre sur une erreur', () => {
@@ -294,7 +296,7 @@ describe('Sidebar - chronomètre de réponse', () => {
     clock.now = 3500;
     context.handleChatMessage({ type: 'ERROR', error: 'Échec' });
     assert.strictEqual(clock.cleared, true);
-    assert.strictEqual(timer.textContent, 'Temps total : 2,5 s');
+    assert.strictEqual(timer.hidden, true);
   });
 
   it('arrête le chronomètre avec le bouton Arrêter', () => {
@@ -308,7 +310,7 @@ describe('Sidebar - chronomètre de réponse', () => {
     clock.now = 2800;
     getElement('stopAgentBtn').dispatch('click');
     assert.strictEqual(clock.cleared, true);
-    assert.strictEqual(timer.textContent, 'Temps total : 1,8 s');
+    assert.strictEqual(timer.hidden, true);
   });
 
   it('arrête le chronomètre lors d’une nouvelle conversation', () => {
@@ -322,7 +324,7 @@ describe('Sidebar - chronomètre de réponse', () => {
     clock.now = 3200;
     getElement('clearChatBtn').dispatch('click');
     assert.strictEqual(clock.cleared, true);
-    assert.strictEqual(timer.textContent, 'Temps total : 2,2 s');
+    assert.strictEqual(timer.hidden, true);
   });
 
   it('arrête le chronomètre lors de l’ouverture d’une autre conversation', () => {
@@ -335,7 +337,7 @@ describe('Sidebar - chronomètre de réponse', () => {
     clock.now = 4200;
     context.openConversation({ id: 'conversation-2', messages: [] });
     assert.strictEqual(clock.cleared, true);
-    assert.strictEqual(timer.textContent, 'Temps total : 3,2 s');
+    assert.strictEqual(timer.hidden, true);
   });
 
   it('arrête le chronomètre et réactive la saisie à la déconnexion', () => {
@@ -594,5 +596,39 @@ describe('Sidebar - réponse arrêtée', () => {
     assert.strictEqual(inserted.length, 1);
     assert.match(inserted[0].html, /Arrêté\./);
     assert.strictEqual(context.saved.at(-1).content, 'Fragment\nArrêté.');
+  });
+});
+
+describe('Sidebar - chat de la zone de saisie', () => {
+  function findInputCat(getElement) {
+    const container = getElement('inputContainer');
+    return container.children.find((c) => String(c.className).startsWith('input-cat'));
+  }
+
+  it('crée le chat endormi dans la zone de saisie, éveillé au focus puis rendormi au blur', () => {
+    const { context, getElement } = loadSidebar();
+    context.setupEventListeners();
+    const cat = findInputCat(getElement);
+    assert.ok(cat, 'le chat de saisie doit être créé dans le conteneur de saisie');
+    assert.strictEqual(cat.className, 'input-cat asleep');
+    assert.match(cat.innerHTML, /data-eyes="closed"/);
+
+    getElement('messageInput').dispatch('focus');
+    assert.strictEqual(cat.className, 'input-cat awake');
+    assert.match(cat.innerHTML, /data-eyes="open"/);
+
+    getElement('messageInput').dispatch('input');
+    assert.strictEqual(cat.className, 'input-cat awake');
+
+    getElement('messageInput').dispatch('blur');
+    assert.strictEqual(cat.className, 'input-cat asleep');
+    assert.match(cat.innerHTML, /data-eyes="closed"/);
+  });
+
+  it('dessine le chat de saisie perché sur la séparation', () => {
+    const css = readFileSync(new URL('../src/sidebar/sidebar.css', import.meta.url), 'utf8');
+    assert.match(css, /\.chat-input-container\s*\{[^}]*position:\s*relative/s);
+    assert.match(css, /\.input-cat\s*\{[^}]*position:\s*absolute/s);
+    assert.match(css, /\.response-timer\[hidden\]\s*\{[^}]*display:\s*none/s);
   });
 });

@@ -1639,6 +1639,33 @@ body {
   margin-top: 0;
 }
 
+/* Chat de la zone de saisie : perché sur la ligne de séparation, pattes sur le bord */
+.chat-input-container {
+  position: relative;
+}
+
+.input-cat {
+  position: absolute;
+  top: -24px;
+  left: 22px;
+  z-index: 3;
+  width: 48px;
+  height: 27px;
+  pointer-events: none;
+}
+
+.input-cat-svg {
+  display: block;
+  width: 48px;
+  height: 27px;
+  color: var(--text-primary);
+  image-rendering: pixelated;
+}
+
+.response-timer[hidden] {
+  display: none;
+}
+
 .message-text > .btn-stop {
   float: right;
   margin: 0 0 6px 8px;

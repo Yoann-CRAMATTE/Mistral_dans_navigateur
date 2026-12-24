@@ -275,10 +275,10 @@ function stopResponseTimer() {
   responseTimer = null;
   clearInterval(timer.intervalId);
   const elapsed = Math.max(0, Date.now() - timer.startedAt);
-  const duration = formatResponseDuration(elapsed);
-  timer.element.className = 'response-timer complete';
-  timer.element.textContent = `Temps total : ${duration}`;
-  timer.element.setAttribute('aria-label', `Temps total : ${duration}`);
+  // Le total persistant est supprimé : le chat indique l'état, seul « En cours » reste pendant la génération.
+  timer.element.hidden = true;
+  timer.element.textContent = '';
+  timer.element.removeAttribute('aria-label');
   return elapsed;
 }
 
@@ -411,6 +411,83 @@ function hidePixelCat() {
   pixelCat.hidden = true;
   pixelCatHost?.classList.remove('cat-host');
   pixelCatHost = null;
+}
+
+// ============================================
+// Chat de la zone de saisie (mascotte perchée sur la séparation)
+// ============================================
+
+const INPUT_CAT_AWAKE_SVG = `
+  <svg class="input-cat-svg" viewBox="0 0 16 9" width="48" height="27" shape-rendering="crispEdges" aria-hidden="true" data-eyes="open">
+    <g fill="currentColor">
+      <rect x="3" y="0" width="1" height="1"/>
+      <rect x="10" y="0" width="1" height="1"/>
+      <rect x="3" y="1" width="2" height="1"/>
+      <rect x="9" y="1" width="2" height="1"/>
+      <rect x="3" y="2" width="8" height="1"/>
+      <rect x="2" y="3" width="10" height="1"/>
+      <rect x="2" y="4" width="2" height="1"/>
+      <rect x="5" y="4" width="4" height="1"/>
+      <rect x="10" y="4" width="2" height="1"/>
+      <rect x="2" y="5" width="2" height="1"/>
+      <rect x="5" y="5" width="4" height="1"/>
+      <rect x="10" y="5" width="2" height="1"/>
+      <rect x="2" y="6" width="4" height="1"/>
+      <rect x="8" y="6" width="4" height="1"/>
+      <rect x="2" y="7" width="10" height="1"/>
+      <rect x="1" y="8" width="3" height="1"/>
+      <rect x="10" y="8" width="3" height="1"/>
+    </g>
+    <rect x="6" y="6" width="2" height="1" fill="#E10500"/>
+  </svg>`;
+
+const INPUT_CAT_ASLEEP_SVG = `
+  <svg class="input-cat-svg" viewBox="0 0 16 9" width="48" height="27" shape-rendering="crispEdges" aria-hidden="true" data-eyes="closed">
+    <g fill="currentColor">
+      <rect x="3" y="0" width="1" height="1"/>
+      <rect x="10" y="0" width="1" height="1"/>
+      <rect x="3" y="1" width="2" height="1"/>
+      <rect x="9" y="1" width="2" height="1"/>
+      <rect x="3" y="2" width="8" height="1"/>
+      <rect x="2" y="3" width="10" height="1"/>
+      <rect x="2" y="4" width="10" height="1"/>
+      <rect x="2" y="5" width="1" height="1"/>
+      <rect x="5" y="5" width="4" height="1"/>
+      <rect x="11" y="5" width="1" height="1"/>
+      <rect x="2" y="6" width="4" height="1"/>
+      <rect x="8" y="6" width="4" height="1"/>
+      <rect x="2" y="7" width="10" height="1"/>
+      <rect x="1" y="8" width="3" height="1"/>
+      <rect x="10" y="8" width="3" height="1"/>
+    </g>
+    <rect x="6" y="6" width="2" height="1" fill="#E10500"/>
+  </svg>`;
+
+let inputCat = null;
+let inputCatState = 'asleep';
+
+function ensureInputCat() {
+  if (inputCat) return inputCat;
+  const container = elements.inputContainer;
+  if (!container) return null;
+  inputCat = document.createElement('div');
+  inputCat.className = 'input-cat asleep';
+  inputCat.setAttribute('aria-hidden', 'true');
+  inputCat.innerHTML = INPUT_CAT_ASLEEP_SVG;
+  container.appendChild(inputCat);
+  inputCatState = 'asleep';
+  return inputCat;
+}
+
+// Éveillé au focus / à la frappe dans la zone de saisie, endormi sinon.
+function setInputCatAwake(awake) {
+  const cat = ensureInputCat();
+  if (!cat) return;
+  const next = awake ? 'awake' : 'asleep';
+  if (inputCatState === next) return;
+  inputCatState = next;
+  cat.className = `input-cat ${next}`;
+  cat.innerHTML = awake ? INPUT_CAT_AWAKE_SVG : INPUT_CAT_ASLEEP_SVG;
 }
 
 // ============================================
@@ -1283,6 +1360,11 @@ function setupEventListeners() {
 
   // Resize de l'input
   elements.messageInput.addEventListener('input', resizeInput);
+  // Chat de la zone de saisie : éveillé au focus et à la frappe, endormi sinon
+  ensureInputCat();
+  elements.messageInput.addEventListener('focus', () => setInputCatAwake(true));
+  elements.messageInput.addEventListener('blur', () => setInputCatAwake(false));
+  elements.messageInput.addEventListener('input', () => setInputCatAwake(true));
   elements.messageInput.addEventListener('paste', resizeInput);
   
   // Utiliser la page comme contexte
