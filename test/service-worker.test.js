@@ -97,6 +97,19 @@ function dispatch(request) {
   });
 }
 
+// Émet depuis une page d'extension (sidebar, options) : pas de sender.tab,
+// seul request.tabId porte l'onglet visé.
+function dispatchFrom(request, sender = {}) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Réponse du service worker expirée')), 3000);
+    const result = onRuntimeMessage(request, sender, (response) => {
+      clearTimeout(timeout);
+      resolve(response);
+    });
+    assert.strictEqual(result, true);
+  });
+}
+
 function permissionRequests() {
   return current.port.messages.filter((message) => message.type === 'PERMISSION_REQUEST');
 }
@@ -290,5 +303,22 @@ describe('Service worker - CHECK_CONNECTION', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe('Service worker - messages depuis une page d’extension', () => {
+  it('GET_PAGE_CONTEXT honore request.tabId quand le sender n’a pas d’onglet', async () => {
+    // La sidebar envoie { type, tabId } avec un sender sans tab : sender.tab
+    // n'existe que pour les content scripts. Le SW doit utiliser request.tabId.
+    const response = await dispatchFrom({ type: 'GET_PAGE_CONTEXT', tabId: 1 }, {});
+    assert.strictEqual(response.error, undefined, `erreur inattendue : ${response.error}`);
+    assert.strictEqual(response.success, true);
+    assert.ok(response.context, 'contexte de page retourné');
+    assert.strictEqual(response.context.text, 'Page ordinaire');
+  });
+
+  it('GET_PAGE_CONTEXT refuse toujours sans aucun tabId', async () => {
+    const response = await dispatchFrom({ type: 'GET_PAGE_CONTEXT' }, {});
+    assert.strictEqual(response.error, 'No tab ID');
   });
 });

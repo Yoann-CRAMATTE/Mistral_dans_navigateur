@@ -130,6 +130,16 @@ export function installBrowserMock(initialTabs = [], { pageTextByUrl = {}, conse
         if (source.includes('setConsentToggle')) {
           return [{ result: { found: true, label: args[0]?.label, checked: args[0]?.checked } }];
         }
+        if (source.includes('window.getSelection')) {
+          // extractPageContext (service worker) : retourne un objet contexte complet.
+          return [{
+            result: {
+              text: tab?.pageText ?? pageTextByUrl[tab?.url] ?? 'Page ordinaire',
+              selection: tab?.selection ?? '',
+              title: tab?.title ?? 'Page de test',
+            },
+          }];
+        }
         if (source.includes('document.body?.innerText')) {
           calls.events.push(`text:${tab?.url || ''}`);
           return [{ result: tab?.pageText ?? pageTextByUrl[tab?.url] ?? 'Page ordinaire' }];

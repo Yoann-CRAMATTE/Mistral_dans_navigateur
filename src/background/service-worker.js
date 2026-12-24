@@ -1067,7 +1067,9 @@ restoreAlarms().catch(() => {});
  * Gère les messages des différentes parties de l'extension
  */
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  const tabId = sender.tab?.id;
+  // sender.tab n'existe que pour les content scripts : les pages d'extension
+  // (sidebar, options) passent l'onglet visé dans request.tabId.
+  const tabId = sender.tab?.id ?? request.tabId;
   
   (async () => {
     try {
