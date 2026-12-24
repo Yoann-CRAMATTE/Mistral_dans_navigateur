@@ -25,7 +25,6 @@ let pixelCat = null;
 let pixelCatHost = null;
 let pixelCatState = 'asleep';
 let currentTabId = null;
-let currentContext = null;
 let currentConversationId = null;
 // Documents de contexte joints aux messages : { name, text }
 let contextDocs = [];
@@ -212,7 +211,6 @@ const elements = {
   loadingIndicator: document.getElementById('loadingIndicator'),
   stopButton: document.getElementById('stopAgentBtn'),
   connectionStatus: document.getElementById('connectionStatus'),
-  usePageBtn: document.getElementById('usePageBtn'),
   clearChatBtn: document.getElementById('clearChatBtn'),
   apiKeySetup: document.getElementById('apiKeySetup'),
   apiKeyInput: document.getElementById('apiKeyInput'),
@@ -1668,45 +1666,6 @@ function scrollToBottom() {
 }
 
 // ============================================
-// Gestion du contexte de page
-// ============================================
-
-async function usePageContext() {
-  if (!currentTabId) {
-    showErrorMessage('Aucun onglet actif');
-    return;
-  }
-  
-  const response = await chrome.runtime.sendMessage({ 
-    type: 'GET_PAGE_CONTEXT', 
-    tabId: currentTabId 
-  });
-  
-  if (response.error) {
-    showErrorMessage(response.error);
-    return;
-  }
-  
-  currentContext = response.context;
-  
-  // Afficher un indicateur de contexte
-  const contextIndicator = document.createElement('div');
-  contextIndicator.className = 'context-indicator';
-  contextIndicator.innerHTML = `
-    <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-      <polyline points="14,2 14,8 20,8"/>
-      <line x1="16" y1="13" x2="8" y2="13"/>
-      <line x1="16" y1="17" x2="8" y2="17"/>
-    </svg>
-    Contexte: ${response.context.title || 'Page actuelle'}
-  `;
-  
-  elements.chatMessages.appendChild(contextIndicator);
-  scrollToBottom();
-}
-
-// ============================================
 // Envoi de message
 // ============================================
 
@@ -1748,13 +1707,28 @@ async function sendMessage() {
   startResponseTimer(lastMessageOf('assistant'));
   
   try {
+    // Contexte de page automatique : la fenêtre active est jointe à chaque
+    // message, dans les deux modes. Page illisible (chrome://, site sensible…) :
+    // on envoie simplement sans contexte.
+    let pageContext = null;
+    try {
+      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      const tabId = tabs[0]?.id;
+      if (tabId) {
+        const response = await chrome.runtime.sendMessage({ type: 'GET_PAGE_CONTEXT', tabId });
+        if (response?.success && response.context) pageContext = response.context;
+      }
+    } catch {
+      pageContext = null;
+    }
+
     // Envoyer le message via le port de chat
     if (chatPort) {
       chatPort.postMessage({
         type: 'MESSAGE',
         content: message,
         conversationId: currentConversationId,
-        context: currentContext,
+        context: pageContext,
         history: conversationHistory.slice(-10),
         mode: elements.modeSelect.value,
         model: elements.modelSelect.value,
@@ -1765,7 +1739,7 @@ async function sendMessage() {
       chrome.runtime.sendMessage({
         type: 'SEND_MESSAGE',
         message: message,
-        context: currentContext,
+        context: pageContext,
         tabId: currentTabId
       });
     }
@@ -1940,9 +1914,6 @@ function setupEventListeners() {
   setupToolMenus();
   elements.messageInput.addEventListener('paste', resizeInput);
   
-  // Utiliser la page comme contexte
-  elements.usePageBtn.addEventListener('click', usePageContext);
-
   // Lecture du fil : ne pas arracher le scroll si l'utilisateur remonte
   elements.chatMessages.addEventListener('scroll', handleChatScroll, { passive: true });
   elements.scrollToBottomBtn.addEventListener('click', forceScrollToBottom);
@@ -1967,7 +1938,6 @@ function setupEventListeners() {
       elements.chatMessages.innerHTML = '';
       conversationHistory = [];
       currentConversationId = null;
-      currentContext = null;
       hideHistory();
       
       if (chatPort) {

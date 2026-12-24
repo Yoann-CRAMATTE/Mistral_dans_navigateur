@@ -1,6 +1,6 @@
 # Vibe Browser - Extension Chrome/Edge avec assistant Mistral
 
-> **Statut** : V2.0 avec additifs « navigation et permissions », « cookies, pop-ups et recherches multi-sources » et « indicateurs visuels » implémentés — 366 tests automatisés verts ; recette manuelle Chrome/Edge à effectuer
+> **Statut** : V2.0 avec additifs « navigation et permissions », « cookies, pop-ups et recherches multi-sources » et « indicateurs visuels » implémentés — 382 tests automatisés verts ; recette manuelle Chrome/Edge à effectuer
 
 **Vibe Browser** est une extension de navigateur (Manifest V3) inspirée des fonctionnalités publiques de *Claude for Chrome*, connectée à l'**API Mistral**. Elle permet de discuter avec un modèle Mistral en streaming, de lire la page active, de faire agir l'assistant sur la page sous contrôle utilisateur, de mémoriser un profil chiffré pour pré-remplir des formulaires, et de générer des documents à partir de modèles personnels.
 
@@ -11,7 +11,7 @@
 | ID | Fonctionnalité | Statut |
 |----|----------------|--------|
 | F1 | Panneau latéral de chat avec streaming SSE | ✅ Implémenté |
-| F2 | Contexte de page (titre, URL, texte, sélection) | ✅ Implémenté |
+| F2 | Contexte de page automatique (titre, URL, texte, sélection, joint à chaque message) | ✅ Implémenté |
 | F3 | Actions sur la page, nouvel onglet et recherche web | ✅ Implémenté |
 | F4 | Accès par site : sites ordinaires autorisés, catégories sensibles avec panneau | ✅ Implémenté |
 | F5 | Popup avec état de connexion et onglet actif | ✅ Implémenté |
@@ -113,9 +113,9 @@ Pour reconstruire le ZIP soi-même : `npm run package` (génère `dist/vibe-brow
    - Tapez votre message dans la zone de texte
    - Appuyez sur Entrée ou cliquez sur le bouton d'envoi
 
-3. **Utiliser la page comme contexte** :
-   - Cliquez sur le bouton 📄 "Utiliser cette page"
-   - Le titre, l'URL, le texte et la sélection seront envoyés au modèle
+3. **Contexte de page automatique** :
+   - La fenêtre active (titre, URL, texte, sélection) est jointe à chaque message, dans les deux modes
+   - Le modèle l'utilise quand c'est pertinent et l'ignore pour les questions sur l'application
 
 4. **Actions proposées** :
    - Navigation, lecture et recherche : autorisées sur les sites ordinaires, sans panneau.
@@ -125,7 +125,7 @@ Pour reconstruire le ZIP soi-même : `npm run package` (génère `dist/vibe-brow
 
 À la réouverture d'une conversation, le fil revient automatiquement tout en bas, sur le dernier message. Si vous remontez pendant la lecture, un petit bouton rond avec une flèche vers le bas apparaît dans la discussion ; un clic ramène tout le fil en bas. Tant que vous lisez plus haut, les nouveaux messages ne forcent pas le scroll automatique.
 
-Pendant une demande, la bulle Vibe affiche « Vibe écrit… », le bouton Stop, l'heure d'envoi et un chronomètre discret : `En cours : 1,3 s`, actualisé cinq fois par seconde sans forcer le scroll. À la réponse finale, le chronomètre s'arrête et disparaît : seul « En cours » s'affiche pendant la génération, le total persistant a été supprimé. Il s'arrête également sur erreur, arrêt manuel, changement de conversation ou déconnexion. Un chat pixel anime la case de saisie : au repos il dort dans le coin droit avec des Z animés ; pendant la frappe il lève la tête et regarde (il se rendort quelques secondes après la dernière touche si le champ est vide, ou dès que le champ perd le focus) ; à l'envoi il se met à quatre pattes (vue de profil) et patrouille depuis le coin droit, avec une activité tirée au sort à chaque mission (marche, course, saut, creusage, chasse à la souris ou au papillon, balle, marche fière, rampe, somnambule — liste extensible) et un décor pixel art qui défile derrière lui (oiseau, sapins ou fleurs) ; à la fin il revient en douceur se coucher dans le coin droit. Le mode « réduire les animations » fige ces mouvements et masque le décor. Le bouton Stop reste visible et cliquable pendant tout le streaming : il abandonne la requête Mistral ou annule la session de l'hôte local, y compris pendant une confirmation ou le chargement des réglages. La bulle et l'historique reçoivent le même texte final `Arrêté.`, avec ou sans fragment. Chaque tour porte un identifiant `turnId` propagé de la sidebar à l'hôte natif : les chunks, fins et résultats d'outils d'un tour ancien sont ignorés. Stop répond immédiatement `Arrêté.` à l'hôte, mais un outil déjà en vol termine sa promise ; un outil en transit pendant l'annulation est acquitté `Arrêté.` sans être exécuté, pour débloquer l'appel MCP côté hôte ; tout nouvel envoi est refusé (« Réessayez ») tant qu'il peut encore utiliser le contexte partagé, même après une déconnexion qui réinitialise l'état local. Limite assumée : un clic ou une navigation déjà commencé peut finir ses effets, il n'est pas annulé rétroactivement. Une nouvelle conversation envoie `END`, réactive la saisie et invalide l'ancienne tâche, comme une déconnexion. Sous chaque bulle, l'heure et les boutons d'action (Copier, Recommencer) sont alignés sur une seule ligne, avec le chronomètre « En cours » pendant la génération uniquement. La barre de saisie utilise des boutons icônes : un éclair pour le mode (Automatique / Question) et une pilule avec l'icône officielle du modèle et son nom (Mistral Medium / Small / Large) ; chaque bouton ouvre un menu large avec noms complets, descriptions et coche sur le choix actif, refermable par Échap ou clic extérieur. Les choix sont mémorisés et appliqués à l'envoi suivant. \1. Les réponses rendent le markdown courant — gras, italique, code en ligne et tableaux — et le message est re-rendu en entier à la fin du streaming pour que la mise en forme ne dépende pas du découpage des fragments. Le panneau s'adapte à la largeur du volet latéral, sans bande latérale.
+Pendant une demande, la bulle Vibe affiche « Vibe écrit… », le bouton Stop, l'heure d'envoi et un chronomètre discret : `En cours : 1,3 s`, actualisé cinq fois par seconde sans forcer le scroll. À la réponse finale, le chronomètre s'arrête et disparaît : seul « En cours » s'affiche pendant la génération, le total persistant a été supprimé. Il s'arrête également sur erreur, arrêt manuel, changement de conversation ou déconnexion. Un chat pixel anime la case de saisie : au repos il dort dans le coin droit avec des Z animés ; pendant la frappe il lève la tête et regarde (il se rendort quelques secondes après la dernière touche si le champ est vide, ou dès que le champ perd le focus) ; à l'envoi il se met à quatre pattes (vue de profil) et patrouille depuis le coin droit, avec une activité tirée au sort à chaque mission (marche, course, saut, creusage, chasse à la souris ou au papillon, balle, marche fière, rampe, somnambule — liste extensible) et un décor pixel art qui défile derrière lui (oiseau, sapins ou fleurs) ; à la fin il revient en douceur se coucher dans le coin droit. Le mode « réduire les animations » fige ces mouvements et masque le décor. Le bouton Stop reste visible et cliquable pendant tout le streaming : il abandonne la requête Mistral ou annule la session de l'hôte local, y compris pendant une confirmation ou le chargement des réglages. La bulle et l'historique reçoivent le même texte final `Arrêté.`, avec ou sans fragment. Chaque tour porte un identifiant `turnId` propagé de la sidebar à l'hôte natif : les chunks, fins et résultats d'outils d'un tour ancien sont ignorés. Stop répond immédiatement `Arrêté.` à l'hôte, mais un outil déjà en vol termine sa promise ; un outil en transit pendant l'annulation est acquitté `Arrêté.` sans être exécuté, pour débloquer l'appel MCP côté hôte ; tout nouvel envoi est refusé (« Réessayez ») tant qu'il peut encore utiliser le contexte partagé, même après une déconnexion qui réinitialise l'état local. Limite assumée : un clic ou une navigation déjà commencé peut finir ses effets, il n'est pas annulé rétroactivement. Une nouvelle conversation envoie `END`, réactive la saisie et invalide l'ancienne tâche, comme une déconnexion. Sous chaque bulle, l'heure et les boutons d'action (Copier, Recommencer) sont alignés sur une seule ligne, avec le chronomètre « En cours » pendant la génération uniquement. La barre de saisie utilise des boutons icônes : un éclair pour le mode (Automatique / Question) et une pilule avec l'icône officielle du modèle et son nom (Mistral Medium / Small / Large) ; chaque bouton ouvre un menu large avec noms complets, descriptions et coche sur le choix actif, refermable par Échap ou clic extérieur. Les choix sont mémorisés et appliqués à l'envoi suivant. Un petit son délicat signale la fin de chaque réponse (désactivable dans les Options, débloqué au premier envoi). Les réponses rendent le markdown courant — gras, italique, code en ligne et tableaux — et le message est re-rendu en entier à la fin du streaming pour que la mise en forme ne dépende pas du découpage des fragments. Le panneau s'adapte à la largeur du volet latéral, sans bande latérale.
 
 ### Remplissage de Formulaires (F8)
 
@@ -433,9 +433,8 @@ Vibe: "La capitale de la France est Paris."
 ### Exemple 2 : Utilisation du contexte page
 
 1. Sur une page Wikipedia sur le chat
-2. Cliquez sur "Utiliser cette page"
-3. Demandez : "Résumé-moi cette page en 3 points"
-4. Vibe vous donnera un résumé basé sur le contenu de la page
+2. Demandez : "Résume-moi cette page en 3 points"
+3. Vibe vous donne un résumé basé sur le contenu de la page, jointe automatiquement au message
 
 ### Exemple 3 : Remplissage de formulaire
 

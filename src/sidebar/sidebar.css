@@ -735,24 +735,6 @@ body {
   font-size: 13px;
 }
 
-/* Context indicator */
-.context-indicator {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  background: var(--primary-light);
-  border-radius: var(--border-radius-sm);
-  font-size: 12px;
-  color: var(--primary-color);
-  margin-bottom: 16px;
-}
-
-.context-indicator .icon {
-  width: 16px;
-  height: 16px;
-}
-
 /* Code blocks in messages */
 .message-text pre {
   background: rgba(0, 0, 0, 0.05);

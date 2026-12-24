@@ -55,7 +55,7 @@ function installServiceWorkerMock() {
 
 // Importe une fois le vrai service worker avec les API Chrome simulées.
 installServiceWorkerMock();
-await import('../src/background/service-worker.js');
+const swModule = await import('../src/background/service-worker.js');
 assert.strictEqual(typeof onRuntimeMessage, 'function');
 assert.strictEqual(typeof onConnect, 'function');
 
@@ -320,5 +320,22 @@ describe('Service worker - messages depuis une page d’extension', () => {
   it('GET_PAGE_CONTEXT refuse toujours sans aucun tabId', async () => {
     const response = await dispatchFrom({ type: 'GET_PAGE_CONTEXT' }, {});
     assert.strictEqual(response.error, 'No tab ID');
+  });
+});
+
+describe('Service worker - contexte de page automatique', () => {
+  it('buildTaskWithContext préfixe la page active avant la question', () => {
+    const task = swModule.buildTaskWithContext('Ma question', [], { title: 'P', url: 'https://ex.fr', text: 'Texte page' });
+    assert.match(task, /--- Page active : P \(https:\/\/ex\.fr\) ---/);
+    assert.match(task, /Texte page/);
+    assert.ok(task.endsWith('Ma question'), 'la question reste à la fin');
+  });
+
+  it('buildTaskWithContext combine page et documents, et reste identique sans contexte', () => {
+    const withDocs = swModule.buildTaskWithContext('Q', [{ name: 'doc.txt', text: 'D' }], { title: 'P', url: 'u', text: 'T' });
+    assert.match(withDocs, /--- Page active/);
+    assert.match(withDocs, /--- Document : doc\.txt ---/);
+    assert.strictEqual(swModule.buildTaskWithContext('Q', [], null), 'Q');
+    assert.strictEqual(swModule.buildTaskWithContext('Q', [], { title: 'Seul un titre' }), 'Q');
   });
 });

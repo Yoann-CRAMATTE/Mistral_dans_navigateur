@@ -222,3 +222,34 @@ describe('Moteur local - courses à l’annulation', () => {
     ports[1].emit({ type: 'done' });
   });
 });
+
+describe('Moteur local - contexte de page automatique', () => {
+  it('buildLocalPrompt inclut la page active quand elle est fournie', async () => {
+    const { engine } = await loadEngine();
+    const prompt = engine.buildLocalPrompt('Résume cette page', {
+      pageContext: { title: 'Ma page', url: 'https://ex.fr', text: 'Contenu de la page', selection: 'un passage' },
+    });
+    assert.match(prompt, /\[Page active/);
+    assert.match(prompt, /Ma page \(https:\/\/ex\.fr\)/);
+    assert.match(prompt, /Contenu de la page/);
+    assert.match(prompt, /un passage/);
+    assert.match(prompt, /Résume cette page/);
+  });
+
+  it('buildLocalPrompt sans pageContext reste inchangé', async () => {
+    const { engine } = await loadEngine();
+    const prompt = engine.buildLocalPrompt('Bonjour', {});
+    assert.doesNotMatch(prompt, /Page active/);
+    assert.match(prompt, /Bonjour/);
+  });
+
+  it('sendLocal transmet le contexte de page dans le prompt natif', async () => {
+    const { engine, ports } = await loadEngine();
+    const cb = callbacks();
+    engine.sendLocal('Résume', { pageContext: { title: 'P', url: 'https://ex.fr', text: 'T' }, ...cb });
+    const prompt = ports[0].sent.find((m) => m.type === 'prompt');
+    assert.ok(prompt, 'prompt natif envoyé');
+    assert.match(prompt.text, /\[Page active/);
+    assert.match(prompt.text, /Résume/);
+  });
+});

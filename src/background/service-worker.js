@@ -6,6 +6,7 @@
 
 import { sendLocal, resetLocal, stopLocal } from './local-engine.js';
 import { runBrowserTask, configureLiveTools } from './browser-agent.js';
+import { formatPageContext } from '../shared/page-context.js';
 import { startWorkIndicator, stopWorkIndicator, stopAllWorkIndicators } from './work-indicator.js';
 import {
   createWorkflow,
@@ -1468,6 +1469,19 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 // Gestion du port de chat (F1)
 // ============================================
 
+// Construit la tâche envoyée au moteur API : page active automatique,
+// documents joints, puis question de l'utilisateur.
+export function buildTaskWithContext(content, documents = [], pageContext = null) {
+  const blocks = [
+    formatPageContext(pageContext),
+    (Array.isArray(documents) ? documents : [])
+      .map((d) => `--- Document : ${d.name} ---\n${d.text}`)
+      .join('\n\n'),
+  ].filter(Boolean);
+  const prefix = blocks.join('\n\n');
+  return prefix ? `${prefix}\n\n${content}` : content;
+}
+
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name === 'chat') {
     chatPort = port;
@@ -1495,6 +1509,7 @@ chrome.runtime.onConnect.addListener((port) => {
                 conversationId: message.conversationId ?? null,
                 history: message.history ?? [],
                 documents: message.documents ?? [],
+                pageContext: message.context ?? null,
                 onChunk: (chunk) => postAgentMessage(port, generation, { type: 'CHUNK', chunk }),
                 onDone: (full) => {
                   stopAllWorkIndicators().then(() => postAgentMessage(port, generation, { type: 'COMPLETE', response: full }));
@@ -1514,10 +1529,8 @@ chrome.runtime.onConnect.addListener((port) => {
             }
             const abort = new AbortController();
             agentAbort = abort;
-            // Documents de contexte joints au message (texte uniquement)
-            const docs = (message.documents ?? []).map(d => `--- Document : ${d.name} ---\n${d.text}`).join('\n\n');
             runBrowserTask({
-              task: docs ? `${docs}\n\n${message.content}` : message.content,
+              task: buildTaskWithContext(message.content, message.documents, message.context),
               history: message.history ?? [],
               apiKey,
               model: message.model || AGENT_MODEL,

@@ -1113,3 +1113,88 @@ describe('Sidebar - plan numéroté de l’agent', () => {
     assert.strictEqual(steps[0].classList.contains('done'), false, 'index hors limites ignoré');
   });
 });
+
+describe('Sidebar - contexte de page automatique', () => {
+  function setupSend(context) {
+    context.sent = [];
+    vm.runInContext(`
+      chatPort = { postMessage: (message) => sent.push(message) };
+      appendMessage = () => {};
+      addQuestionActions = () => {};
+      resizeInput = () => {};
+      enableInput = () => {};
+      updateLoadingIndicator = () => {};
+      startResponseTimer = () => {};
+      elements.messageInput.value = 'Résume cette page';
+    `, context);
+  }
+
+  it('joint le contexte de la fenêtre active à chaque envoi, sans bouton', async () => {
+    const { context } = loadSidebar();
+    vm.runInContext(`
+      chrome.tabs.query = async () => [{ id: 7 }];
+      chrome.runtime.sendMessage = async (message) => {
+        if (message.type === 'GET_PAGE_CONTEXT') {
+          return { success: true, context: { title: 'Page test', url: 'https://ex.fr', text: 'Texte de la page', selection: '' } };
+        }
+        return {};
+      };
+    `, context);
+    setupSend(context);
+
+    await context.sendMessage();
+
+    assert.strictEqual(context.sent.length, 1);
+    assert.strictEqual(context.sent[0].type, 'MESSAGE');
+    assert.strictEqual(context.sent[0].context.title, 'Page test');
+    assert.strictEqual(context.sent[0].context.text, 'Texte de la page');
+  });
+
+  it('interroge l’onglet actif à chaque envoi (pas un onglet périmé)', async () => {
+    const { context } = loadSidebar();
+    vm.runInContext(`
+      globalThis.__queries = 0;
+      chrome.tabs.query = async () => { globalThis.__queries += 1; return [{ id: 7 }]; };
+      chrome.runtime.sendMessage = async () => ({ success: true, context: { title: 'P', url: 'u', text: 'T' } });
+    `, context);
+    setupSend(context);
+
+    await context.sendMessage();
+    vm.runInContext(`isWaitingForResponse = false; elements.messageInput.value = 'Autre question';`, context);
+    await context.sendMessage();
+
+    assert.strictEqual(context.__queries, 2, 'un query par envoi');
+  });
+
+  it('envoie sans contexte quand la page est illisible (site sensible, chrome://)', async () => {
+    const { context } = loadSidebar();
+    vm.runInContext(`
+      chrome.tabs.query = async () => [{ id: 7 }];
+      chrome.runtime.sendMessage = async () => ({ error: 'Site sensible - lecture désactivée' });
+    `, context);
+    setupSend(context);
+
+    await context.sendMessage();
+
+    assert.strictEqual(context.sent.length, 1);
+    assert.strictEqual(context.sent[0].context, null);
+  });
+
+  it('envoie sans contexte quand aucun onglet actif', async () => {
+    const { context } = loadSidebar();
+    vm.runInContext(`chrome.tabs.query = async () => [];`, context);
+    setupSend(context);
+
+    await context.sendMessage();
+
+    assert.strictEqual(context.sent.length, 1);
+    assert.strictEqual(context.sent[0].context, null);
+  });
+
+  it('le bouton manuel de contexte est supprimé (contexte automatique)', () => {
+    const html = readFileSync(new URL('../src/sidebar/sidebar.html', import.meta.url), 'utf8');
+    assert.doesNotMatch(html, /usePageBtn/, 'bouton retiré du HTML');
+    assert.doesNotMatch(sidebarSource, /usePageContext/, 'fonction manuelle retirée');
+    assert.doesNotMatch(sidebarSource, /context-indicator/, 'indicateur manuel retiré');
+  });
+});
