@@ -1839,7 +1839,7 @@ body {
 .pixel-cat {
   position: absolute;
   top: -28px;
-  right: 14px;
+  left: calc(100% - 46px);
   z-index: 3;
   width: 32px;
   height: 34px;
@@ -1861,6 +1861,84 @@ body {
 
 .pixel-cat.walking .cat-tail {
   animation: cat-tail-wag 0.8s steps(2, end) infinite alternate;
+}
+
+/* Patrouille pendant le travail : allers-retours sur la barre, demi-tour à chaque bout.
+   Le chat regarde à gauche par défaut (queue à droite) : scaleX(-1) le tourne vers la droite. */
+.pixel-cat.walking {
+  animation: cat-patrol 7s linear infinite;
+}
+
+@keyframes cat-patrol {
+  0%   { left: 8px;               transform: scaleX(-1); }
+  49%  { left: calc(100% - 46px); transform: scaleX(-1); }
+  50%  { left: calc(100% - 46px); transform: scaleX(1); }
+  99%  { left: 8px;               transform: scaleX(1); }
+  100% { left: 8px;               transform: scaleX(-1); }
+}
+
+/* Tête levée pendant la frappe : petit balancement d'attention. */
+.pixel-cat.attentive {
+  animation: cat-alert-bob 1.6s ease-in-out infinite;
+}
+
+@keyframes cat-alert-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+
+/* Décor pixel art qui défile derrière le chat pendant le travail. */
+.cat-scenery {
+  position: absolute;
+  top: -30px;
+  left: 0;
+  right: 0;
+  height: 36px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
+  color: var(--text-secondary);
+}
+
+.cat-scenery[hidden] {
+  display: none;
+}
+
+.scenery-item {
+  position: absolute;
+  bottom: 2px;
+  animation-name: scenery-pass;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@keyframes scenery-pass {
+  from { left: 100%; }
+  to { left: -20%; }
+}
+
+.scenery-svg {
+  display: block;
+}
+
+/* Battement d'ailes de l'oiseau : deux positions en alternance. */
+.scenery-wing-up {
+  animation: scenery-flap-a 0.4s steps(1, end) infinite;
+}
+
+.scenery-wing-down {
+  opacity: 0;
+  animation: scenery-flap-b 0.4s steps(1, end) infinite;
+}
+
+@keyframes scenery-flap-a {
+  0% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+@keyframes scenery-flap-b {
+  0% { opacity: 0; }
+  50% { opacity: 1; }
 }
 
 .pixel-cat.sleeping {
@@ -1908,6 +1986,22 @@ body {
   .pixel-cat.walking .cat-tail,
   .pixel-cat.sleeping .cat-z {
     animation: none;
+  }
+
+  .pixel-cat.walking {
+    animation: none;
+  }
+
+  .pixel-cat.attentive {
+    animation: none;
+  }
+
+  .scenery-item {
+    animation: none;
+  }
+
+  .cat-scenery {
+    display: none;
   }
 }
 

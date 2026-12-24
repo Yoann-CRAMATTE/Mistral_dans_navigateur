@@ -669,12 +669,104 @@ describe('Sidebar - chat noir sur la case de saisie', () => {
     assert.match(css, /\.input-wrapper\s*\{[^}]*position:\s*relative/s);
     assert.match(css, /\.pixel-cat\s*\{[^}]*position:\s*absolute/s);
     assert.match(css, /\.pixel-cat\s*\{[^}]*top:\s*-\d+px/s, 'chat perché au-dessus du bord');
-    assert.match(css, /\.pixel-cat\s*\{[^}]*right:\s*\d+px/s, 'chat posé à droite');
+    assert.match(css, /\.pixel-cat\s*\{[^}]*left:\s*calc/s, 'chat posé au coin droit via left');
     assert.match(css, /\.response-timer\[hidden\]\s*\{[^}]*display:\s*none/s);
     assert.doesNotMatch(css, /\.input-cat/, 'plus aucun style du chat blanc');
     assert.doesNotMatch(css, /cat-host/, 'plus de classe cat-host sur les bulles');
     assert.doesNotMatch(sidebarSource, /cat-sitting-white/, 'plus aucune référence au chat blanc');
     assert.doesNotMatch(sidebarSource, /input-cat/, 'plus aucun code du chat blanc');
+  });
+});
+
+describe('Sidebar - chat noir : patrouille, décor et tête levée', () => {
+  function findCat(getElement) {
+    const container = getElement('inputContainer');
+    return container.children.find((c) => String(c.className).startsWith('pixel-cat'));
+  }
+
+  function findScenery(getElement) {
+    const container = getElement('inputContainer');
+    return container.children.find((c) => String(c.className).startsWith('cat-scenery'));
+  }
+
+  it('lève la tête pendant la frappe puis se rendort au repos', async () => {
+    const { context, getElement } = loadSidebar();
+    context.setupEventListeners();
+    vm.runInContext('catIdleMs = 30', context);
+    const input = getElement('messageInput');
+    input.value = 'Bonjour';
+    input.dispatch('input');
+    const cat = findCat(getElement);
+    assert.strictEqual(cat.className, 'pixel-cat attentive');
+    assert.match(cat.innerHTML, /data-head="up"/);
+    assert.match(cat.innerHTML, /data-eyes="open"/);
+
+    input.value = '';
+    input.dispatch('input');
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    assert.strictEqual(cat.className, 'pixel-cat sleeping');
+  });
+
+  it('se rendort immédiatement au blur', () => {
+    const { context, getElement } = loadSidebar();
+    context.setupEventListeners();
+    const input = getElement('messageInput');
+    input.value = 'Bonjour';
+    input.dispatch('input');
+    const cat = findCat(getElement);
+    assert.strictEqual(cat.className, 'pixel-cat attentive');
+    input.dispatch('blur');
+    assert.strictEqual(cat.className, 'pixel-cat sleeping');
+  });
+
+  it('reste attentif tant que le champ contient du texte', async () => {
+    const { context, getElement } = loadSidebar();
+    context.setupEventListeners();
+    vm.runInContext('catIdleMs = 30', context);
+    const input = getElement('messageInput');
+    input.value = 'Bonjour';
+    input.dispatch('input');
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    assert.strictEqual(findCat(getElement).className, 'pixel-cat attentive');
+  });
+
+  it('patrouille avec un décor tiré au sort pendant le travail, puis range tout à la fin', () => {
+    const { context, getElement } = loadSidebar();
+    context.setupEventListeners();
+    vm.runInContext('Math.random = () => 0.99', context);
+    vm.runInContext('isWaitingForResponse = true', context);
+    context.updatePixelCatState();
+    const cat = findCat(getElement);
+    assert.strictEqual(cat.className, 'pixel-cat walking');
+    const scenery = findScenery(getElement);
+    assert.ok(scenery, 'le décor doit être créé');
+    assert.strictEqual(scenery.hidden, false);
+    assert.match(scenery.innerHTML, /scenery-flowers/, 'variante tirée au sort (0.99 → flowers)');
+
+    vm.runInContext('isWaitingForResponse = false', context);
+    context.updatePixelCatState();
+    assert.strictEqual(cat.className, 'pixel-cat sleeping');
+    assert.strictEqual(scenery.hidden, true, 'décor rangé à la fin');
+  });
+
+  it('ignore la frappe pendant que l’agent travaille', () => {
+    const { context, getElement } = loadSidebar();
+    context.setupEventListeners();
+    vm.runInContext('isWaitingForResponse = true', context);
+    context.updatePixelCatState();
+    getElement('messageInput').dispatch('input');
+    assert.strictEqual(findCat(getElement).className, 'pixel-cat walking');
+  });
+
+  it('dessine la patrouille, le décor et le mouvement réduit', () => {
+    const css = readFileSync(new URL('../src/sidebar/sidebar.css', import.meta.url), 'utf8');
+    assert.match(css, /@keyframes cat-patrol/);
+    assert.match(css, /@keyframes scenery-pass/);
+    assert.match(css, /\.cat-scenery\s*\{[^}]*overflow:\s*hidden/s);
+    assert.match(css, /\.pixel-cat\s*\{[^}]*left:\s*calc/s, 'position de repos au coin droit via left');
+    const reduced = css.slice(css.lastIndexOf('@media (prefers-reduced-motion: reduce)'));
+    assert.match(reduced, /\.pixel-cat\.walking\s*\{[^}]*animation:\s*none/s);
+    assert.match(reduced, /\.scenery-item\s*\{[^}]*animation:\s*none/s);
   });
 });
 

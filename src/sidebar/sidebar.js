@@ -13,6 +13,10 @@ let isWaitingForResponse = false;
 // Texte brut accumulé pendant le streaming (null hors réponse en cours),
 // pour re-rendre le markdown complet à la fin.
 let pendingRawText = null;
+// Chat noir : minuteur de rendormissement après la frappe, décor de patrouille.
+let catIdleMs = 2500;
+let catIdleTimer = null;
+let catScenery = null;
 let responseTimer = null;
 let pixelCat = null;
 let pixelCatHost = null;
@@ -408,19 +412,170 @@ function sleepPixelCat() {
   }
 }
 
-// Marche pendant que l'agent travaille, dort avec des Z sinon.
-function updatePixelCatState() {
+// Tête levée : le chat regarde ce qui se tape dans le champ.
+const PIXEL_CAT_ALERT_SVG = `
+  <svg class="pixel-cat-svg" viewBox="0 -7 16 17" width="32" height="34" shape-rendering="crispEdges" aria-hidden="true" data-eyes="open" data-head="up">
+    <g fill="currentColor">
+      <rect x="3" y="-2" width="1" height="1"/>
+      <rect x="10" y="-2" width="1" height="1"/>
+      <rect x="3" y="-1" width="2" height="1"/>
+      <rect x="9" y="-1" width="2" height="1"/>
+      <rect x="3" y="0" width="8" height="1"/>
+      <rect x="2" y="1" width="10" height="1"/>
+      <rect x="2" y="2" width="2" height="1"/>
+      <rect x="5" y="2" width="4" height="1"/>
+      <rect x="10" y="2" width="2" height="1"/>
+      <rect x="2" y="3" width="2" height="1"/>
+      <rect x="5" y="3" width="4" height="1"/>
+      <rect x="10" y="3" width="2" height="1"/>
+      <rect x="2" y="4" width="4" height="1"/>
+      <rect x="8" y="4" width="4" height="1"/>
+      <rect x="2" y="5" width="10" height="1"/>
+      <rect x="4" y="6" width="4" height="1"/>
+      <rect x="3" y="7" width="6" height="1"/>
+      <rect x="1" y="8" width="3" height="2"/>
+      <rect x="4" y="8" width="6" height="1"/>
+    </g>
+    <g class="cat-tail" fill="currentColor">
+      <rect x="13" y="1" width="2" height="1"/>
+      <rect x="14" y="2" width="1" height="6"/>
+      <rect x="13" y="8" width="2" height="1"/>
+    </g>
+    <g class="cat-paw" fill="currentColor">
+      <rect x="10" y="8" width="3" height="2"/>
+    </g>
+    <rect x="6" y="4" width="2" height="1" fill="#E10500"/>
+  </svg>`;
+
+// Décors pixel art qui défilent derrière le chat pendant le travail.
+const SCENERY_VARIANTS = ['bird', 'trees', 'flowers'];
+
+const SCENERY_SVGS = {
+  bird: `
+  <svg class="scenery-svg" viewBox="0 0 14 8" width="28" height="16" shape-rendering="crispEdges" aria-hidden="true">
+    <g fill="currentColor">
+      <rect x="5" y="3" width="5" height="2"/>
+      <rect x="10" y="2" width="2" height="2"/>
+      <rect x="12" y="3" width="2" height="1"/>
+      <rect x="3" y="3" width="2" height="1"/>
+      <rect x="1" y="2" width="2" height="1"/>
+    </g>
+    <g class="scenery-wing-up" fill="currentColor">
+      <rect x="6" y="1" width="3" height="1"/>
+      <rect x="7" y="0" width="2" height="1"/>
+    </g>
+    <g class="scenery-wing-down" fill="currentColor">
+      <rect x="6" y="5" width="3" height="1"/>
+      <rect x="7" y="6" width="2" height="1"/>
+    </g>
+  </svg>`,
+  trees: `
+  <svg class="scenery-svg" viewBox="0 0 12 16" width="24" height="32" shape-rendering="crispEdges" aria-hidden="true">
+    <g fill="currentColor">
+      <rect x="5" y="0" width="2" height="1"/>
+      <rect x="4" y="1" width="4" height="1"/>
+      <rect x="4" y="2" width="4" height="1"/>
+      <rect x="3" y="3" width="6" height="1"/>
+      <rect x="3" y="4" width="6" height="1"/>
+      <rect x="2" y="5" width="8" height="1"/>
+      <rect x="2" y="6" width="8" height="1"/>
+      <rect x="1" y="7" width="10" height="1"/>
+      <rect x="1" y="8" width="10" height="1"/>
+      <rect x="0" y="9" width="12" height="1"/>
+      <rect x="5" y="10" width="2" height="6"/>
+    </g>
+  </svg>`,
+  flowers: `
+  <svg class="scenery-svg" viewBox="0 0 10 14" width="20" height="28" shape-rendering="crispEdges" aria-hidden="true">
+    <g fill="currentColor">
+      <rect x="4" y="0" width="2" height="1"/>
+      <rect x="3" y="1" width="4" height="1"/>
+      <rect x="2" y="2" width="6" height="1"/>
+      <rect x="3" y="3" width="4" height="1"/>
+      <rect x="4" y="4" width="2" height="1"/>
+      <rect x="4" y="5" width="1" height="9"/>
+      <rect x="5" y="8" width="2" height="1"/>
+      <rect x="6" y="9" width="2" height="1"/>
+    </g>
+  </svg>`,
+};
+
+// Trois objets à des vitesses différentes pour l'effet de profondeur.
+function buildScenery(variant) {
+  const svg = SCENERY_SVGS[variant];
+  const items = [
+    { duration: 11, delay: 0, size: 1 },
+    { duration: 7, delay: -3.5, size: 0.75 },
+    { duration: 15, delay: -8, size: 1.25 },
+  ];
+  return items.map((item) => (
+    `<span class="scenery-item scenery-${variant}" style="animation-duration:${item.duration}s;animation-delay:${item.delay}s;transform:scale(${item.size})">${svg}</span>`
+  )).join('');
+}
+
+function startScenery() {
+  const host = pixelCatHost;
+  if (!host) return;
+  if (!catScenery) {
+    catScenery = document.createElement('div');
+    catScenery.className = 'cat-scenery';
+    catScenery.setAttribute('aria-hidden', 'true');
+    host.appendChild(catScenery);
+  }
+  // Variante tirée au sort à chaque mission.
+  const variant = SCENERY_VARIANTS[Math.floor(Math.random() * SCENERY_VARIANTS.length)];
+  catScenery.innerHTML = buildScenery(variant);
+  catScenery.hidden = false;
+}
+
+function stopScenery() {
+  if (catScenery) catScenery.hidden = true;
+}
+
+function setPixelCatState(state) {
   const cat = hostPixelCatOnInput();
   if (!cat) return;
-  if (isWaitingForResponse) {
+  if (state === 'walking') {
     cat.className = 'pixel-cat walking';
     if (pixelCatState !== 'awake') {
       cat.innerHTML = PIXEL_CAT_SVG;
       pixelCatState = 'awake';
     }
+    // Ne re-tire le décor qu'en entrant en patrouille, pas à chaque appel.
+    if (!catScenery || catScenery.hidden) startScenery();
+  } else if (state === 'attentive') {
+    cat.className = 'pixel-cat attentive';
+    if (pixelCatState !== 'alert') {
+      cat.innerHTML = PIXEL_CAT_ALERT_SVG;
+      pixelCatState = 'alert';
+    }
+    stopScenery();
   } else {
     sleepPixelCat();
+    stopScenery();
   }
+}
+
+// Patrouille pendant que l'agent travaille, dodo avec des Z sinon.
+function updatePixelCatState() {
+  setPixelCatState(isWaitingForResponse ? 'walking' : 'sleeping');
+}
+
+function clearCatIdleTimer() {
+  if (catIdleTimer) {
+    clearTimeout(catIdleTimer);
+    catIdleTimer = null;
+  }
+}
+
+// Rendort le chat quelques secondes après la dernière frappe si le champ est vide.
+function restartCatIdleTimer() {
+  clearCatIdleTimer();
+  catIdleTimer = setTimeout(() => {
+    catIdleTimer = null;
+    if (isWaitingForResponse) return;
+    if (elements.messageInput.value.trim() === '') setPixelCatState('sleeping');
+  }, catIdleMs);
 }
 
 
@@ -1637,9 +1792,20 @@ function setupEventListeners() {
 
   // Resize de l'input
   elements.messageInput.addEventListener('input', resizeInput);
-  // Chat noir de la case de saisie : marche pendant que l'agent travaille, dort sinon
+  // Chat noir de la case de saisie : tête levée pendant la frappe, patrouille
+  // pendant le travail, dodo au repos.
   hostPixelCatOnInput();
   updatePixelCatState();
+  elements.messageInput.addEventListener('input', () => {
+    if (isWaitingForResponse) return;
+    setPixelCatState('attentive');
+    restartCatIdleTimer();
+  });
+  elements.messageInput.addEventListener('blur', () => {
+    if (isWaitingForResponse) return;
+    clearCatIdleTimer();
+    setPixelCatState('sleeping');
+  });
   setupToolMenus();
   elements.messageInput.addEventListener('paste', resizeInput);
   
