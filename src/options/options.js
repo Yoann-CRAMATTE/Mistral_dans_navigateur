@@ -558,6 +558,10 @@ function setupSettings() {
   chrome.storage.local.get('engine').then(({ engine }) => {
     engineSelect.value = engine || 'api';
   });
+  // Son de fin de réponse (défaut : activé)
+  chrome.storage.local.get('soundEnabled').then(({ soundEnabled }) => {
+    document.getElementById('soundEnabled').checked = soundEnabled !== false;
+  });
 
   // Test de connexion
   elements.testConnectionBtn.addEventListener('click', testConnection);
@@ -867,7 +871,8 @@ function setupGlobalSave() {
       autoConsent: currentSettings.autoConsent,
       additionalBlockedSites: currentSettings.additionalBlockedSites,
       theme: elements.theme.value,
-      engine: document.getElementById('engine').value
+      engine: document.getElementById('engine').value,
+      soundEnabled: document.getElementById('soundEnabled').checked
     });
 
     // Sauvegarder le profil

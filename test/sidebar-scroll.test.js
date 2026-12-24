@@ -27,7 +27,11 @@ function createElement(id) {
     },
     setAttribute() {},
     removeAttribute() {},
-    appendChild() {},
+    children: [],
+    appendChild(child) {
+      this.children.push(child);
+      child.parentElement = this;
+    },
     append() {},
     querySelector() { return null; },
     querySelectorAll() { return []; },
@@ -215,8 +219,8 @@ describe('Sidebar - chronomètre de réponse', () => {
 
     const clock = installTimerClock(context);
     const { content, message } = createTimerMessage();
-    context.startResponseTimer(message);
-    const timer = content.children[0];
+    const timer = context.startResponseTimer(message);
+    assert.strictEqual(content.children[0].className, 'message-meta');
     assert.strictEqual(timer.className, 'response-timer running');
     assert.strictEqual(timer.textContent, 'En cours : 0,0 s');
 
@@ -266,7 +270,7 @@ describe('Sidebar - chronomètre de réponse', () => {
     await context.sendMessage();
     assert.strictEqual(user.content.children.length, 0);
     assert.strictEqual(assistant.content.children.length, 1);
-    const timer = assistant.content.children[0];
+    const timer = assistant.content.children[0].children[0];
     assert.strictEqual(timer.textContent, 'En cours : 0,0 s');
 
     clock.now = 5000;
@@ -285,7 +289,7 @@ describe('Sidebar - chronomètre de réponse', () => {
       showErrorMessage = () => {};
     `, context);
     context.startResponseTimer(message);
-    const timer = content.children[0];
+    const timer = content.children[0].children[0];
 
     clock.now = 3500;
     context.handleChatMessage({ type: 'ERROR', error: 'Échec' });
@@ -299,7 +303,7 @@ describe('Sidebar - chronomètre de réponse', () => {
     const { content, message } = createTimerMessage();
     context.setupEventListeners();
     context.startResponseTimer(message);
-    const timer = content.children[0];
+    const timer = content.children[0].children[0];
 
     clock.now = 2800;
     getElement('stopAgentBtn').dispatch('click');
@@ -313,7 +317,7 @@ describe('Sidebar - chronomètre de réponse', () => {
     const { content, message } = createTimerMessage();
     context.setupEventListeners();
     context.startResponseTimer(message);
-    const timer = content.children[0];
+    const timer = content.children[0].children[0];
 
     clock.now = 3200;
     getElement('clearChatBtn').dispatch('click');
@@ -326,7 +330,7 @@ describe('Sidebar - chronomètre de réponse', () => {
     const clock = installTimerClock(context);
     const { content, message } = createTimerMessage();
     context.startResponseTimer(message);
-    const timer = content.children[0];
+    const timer = content.children[0].children[0];
 
     clock.now = 4200;
     context.openConversation({ id: 'conversation-2', messages: [] });

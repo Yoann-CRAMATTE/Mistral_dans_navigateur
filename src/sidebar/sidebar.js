@@ -234,17 +234,29 @@ function formatResponseDuration(milliseconds) {
   return `${Math.floor(tenths / 10)},${tenths % 10} s`;
 }
 
+// Ligne de métadonnées sous la bulle : heure, temps de réponse et actions sur une seule ligne
+function metaRow(messageElement) {
+  const content = messageElement.querySelector('.message-content');
+  if (!content) return null;
+  const existing = content.querySelector?.('.message-meta');
+  if (existing) return existing;
+  const row = document.createElement('div');
+  row.className = 'message-meta';
+  content.appendChild(row);
+  return row;
+}
+
 function startResponseTimer(messageElement) {
   if (!messageElement) return null;
   stopResponseTimer();
-  const content = messageElement.querySelector('.message-content');
-  if (!content) return null;
+  const row = metaRow(messageElement);
+  if (!row) return null;
 
   const element = document.createElement('span');
   element.className = 'response-timer running';
   element.setAttribute('role', 'timer');
   element.setAttribute('aria-live', 'off');
-  content.appendChild(element);
+  row.appendChild(element);
 
   const timer = { element, startedAt: Date.now(), intervalId: null };
   responseTimer = timer;
@@ -488,6 +500,7 @@ function handleChatMessage(message) {
         content: responseContent
       });
       addReplyActions(assistant);
+      if (message.response !== 'Arrêté.') globalThis.VibeSound?.playComplete?.();
       saveCurrentConversation();
       setConnectionStatus('Connecté', 'ok');
       break;
@@ -763,7 +776,9 @@ function addMessageActions(messageElement, buttons) {
     btn.addEventListener('click', onClick);
     actions.appendChild(btn);
   }
-  messageElement.querySelector('.message-content').appendChild(actions);
+  const row = metaRow(messageElement);
+  if (!row) return;
+  row.appendChild(actions);
 }
 
 // Sous une question : copier, et reformuler (remet la question dans la zone de saisie ;
@@ -929,7 +944,10 @@ function appendMessage(role, content, isStreaming = false) {
       hour: '2-digit', 
       minute: '2-digit' 
     });
-    contentDiv.appendChild(timeSpan);
+    const metaDiv = document.createElement('div');
+    metaDiv.className = 'message-meta';
+    metaDiv.appendChild(timeSpan);
+    contentDiv.appendChild(metaDiv);
     
     messageElement.appendChild(contentDiv);
     elements.chatMessages.appendChild(messageElement);
@@ -1066,6 +1084,9 @@ async function sendMessage() {
   if (!message || isWaitingForResponse) {
     return;
   }
+
+  // Débloque l'audio au premier geste utilisateur (politique des navigateurs)
+  globalThis.VibeSound?.unlock?.();
 
   // F11 : raccourci « /nom » = exécuter un workflow approuvé
   if (message.startsWith('/')) {
