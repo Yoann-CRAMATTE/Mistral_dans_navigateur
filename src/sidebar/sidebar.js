@@ -17,6 +17,9 @@ let pendingRawText = null;
 let catIdleMs = 2500;
 let catIdleTimer = null;
 let catScenery = null;
+let catGlideTimer = null;
+let catActivity = null;
+let catProp = null;
 let responseTimer = null;
 let pixelCat = null;
 let pixelCatHost = null;
@@ -295,46 +298,55 @@ function stopResponseTimer() {
   return elapsed;
 }
 
-const PIXEL_CAT_SVG = `
-  <svg class="pixel-cat-svg" viewBox="0 -7 16 17" width="32" height="34" shape-rendering="crispEdges" aria-hidden="true" data-eyes="open">
-    <g fill="currentColor">
-      <rect x="3" y="0" width="1" height="1"/>
-      <rect x="10" y="0" width="1" height="1"/>
-      <rect x="3" y="1" width="2" height="1"/>
-      <rect x="9" y="1" width="2" height="1"/>
-      <rect x="3" y="2" width="8" height="1"/>
-      <rect x="2" y="3" width="10" height="1"/>
-      <rect x="2" y="4" width="2" height="1"/>
-      <rect x="5" y="4" width="4" height="1"/>
-      <rect x="10" y="4" width="2" height="1"/>
-      <rect x="2" y="5" width="2" height="1"/>
-      <rect x="5" y="5" width="4" height="1"/>
-      <rect x="10" y="5" width="2" height="1"/>
-      <rect x="2" y="6" width="4" height="1"/>
-      <rect x="8" y="6" width="4" height="1"/>
-      <rect x="2" y="7" width="10" height="1"/>
-      <rect x="1" y="8" width="3" height="2"/>
+// Chat de profil à quatre pattes pour la patrouille (face à gauche par défaut,
+// scaleX(-1) le tourne vers la droite). Groupes animables : .leg-fl/.leg-fr/
+// .leg-bl/.leg-br (pattes), .tail (queue), .head (tête), .body (corps).
+const PIXEL_CAT_WALK_SVG = `
+  <svg class="pixel-cat-svg" viewBox="0 -5 20 18" width="40" height="36" shape-rendering="crispEdges" aria-hidden="true" data-eyes="open" data-view="side">
+    <g class="tail" fill="currentColor">
+      <rect x="15" y="2" width="1" height="2"/>
+      <rect x="16" y="1" width="2" height="1"/>
+      <rect x="18" y="1" width="1" height="2"/>
     </g>
-    <g class="cat-tail" fill="currentColor">
-      <rect x="13" y="1" width="2" height="1"/>
-      <rect x="14" y="2" width="1" height="6"/>
-      <rect x="13" y="8" width="2" height="1"/>
+    <g class="body" fill="currentColor">
+      <rect x="5" y="3" width="10" height="1"/>
+      <rect x="5" y="4" width="10" height="1"/>
+      <rect x="5" y="5" width="10" height="1"/>
+      <rect x="5" y="6" width="10" height="1"/>
+      <rect x="6" y="7" width="8" height="1"/>
     </g>
-    <g class="cat-paw" fill="currentColor">
-      <rect x="10" y="8" width="3" height="2"/>
+    <g class="head" fill="currentColor">
+      <rect x="1" y="1" width="1" height="1"/>
+      <rect x="3" y="1" width="1" height="1"/>
+      <rect x="1" y="2" width="4" height="1"/>
+      <rect x="1" y="3" width="1" height="1"/>
+      <rect x="3" y="3" width="2" height="1"/>
+      <rect x="0" y="4" width="5" height="1"/>
+      <rect x="1" y="5" width="4" height="1"/>
+      <rect x="2" y="6" width="2" height="1"/>
     </g>
-    <rect x="6" y="6" width="2" height="1" fill="#E10500"/>
+    <rect x="0" y="3" width="1" height="2" fill="#E10500"/>
+    <g class="leg-fl" fill="currentColor">
+      <rect x="5" y="8" width="1" height="3"/>
+      <rect x="4" y="11" width="2" height="1"/>
+    </g>
+    <g class="leg-fr" fill="currentColor">
+      <rect x="7" y="8" width="1" height="3"/>
+      <rect x="6" y="11" width="2" height="1"/>
+    </g>
+    <g class="leg-bl" fill="currentColor">
+      <rect x="12" y="8" width="1" height="3"/>
+      <rect x="11" y="11" width="2" height="1"/>
+    </g>
+    <g class="leg-br" fill="currentColor">
+      <rect x="14" y="8" width="1" height="3"/>
+      <rect x="13" y="11" width="2" height="1"/>
+    </g>
     <g class="cat-z cat-z-one">
-      <rect x="9" y="-6" width="3" height="1"/>
-      <rect x="11" y="-5" width="1" height="1"/>
-      <rect x="10" y="-4" width="1" height="1"/>
-      <rect x="9" y="-3" width="1" height="1"/>
-      <rect x="9" y="-2" width="3" height="1"/>
-    </g>
-    <g class="cat-z cat-z-two">
-      <rect x="13" y="-3" width="2" height="1"/>
-      <rect x="14" y="-2" width="1" height="1"/>
-      <rect x="13" y="-1" width="2" height="1"/>
+      <rect x="4" y="-4" width="3" height="1"/>
+      <rect x="6" y="-3" width="1" height="1"/>
+      <rect x="5" y="-2" width="1" height="1"/>
+      <rect x="4" y="-1" width="3" height="1"/>
     </g>
   </svg>`;
 
@@ -532,18 +544,130 @@ function stopScenery() {
   if (catScenery) catScenery.hidden = true;
 }
 
+// Activités du chat pendant la patrouille, tirées au sort à chaque mission.
+// La liste est pensée pour s'allonger (une centaine d'activités à terme).
+const CAT_ACTIVITIES = ['marche', 'course', 'saute', 'creuse', 'souris', 'papillon', 'balle', 'fier', 'rampe', 'somnambule'];
+
+// Accessoires de certaines activités (enfant du chat, suit ses déplacements).
+const CAT_PROP_SVGS = {
+  souris: `
+  <svg class="cat-prop-svg" viewBox="0 0 10 6" width="20" height="12" shape-rendering="crispEdges" aria-hidden="true">
+    <g fill="currentColor">
+      <rect x="1" y="2" width="6" height="3"/>
+      <rect x="7" y="3" width="2" height="2"/>
+      <rect x="9" y="4" width="1" height="1"/>
+      <rect x="1" y="1" width="2" height="1"/>
+      <rect x="2" y="5" width="1" height="1"/>
+      <rect x="5" y="5" width="1" height="1"/>
+    </g>
+  </svg>`,
+  papillon: `
+  <svg class="cat-prop-svg" viewBox="0 0 10 8" width="20" height="16" shape-rendering="crispEdges" aria-hidden="true">
+    <g fill="currentColor">
+      <rect x="1" y="1" width="3" height="2"/>
+      <rect x="6" y="1" width="3" height="2"/>
+      <rect x="2" y="3" width="2" height="2"/>
+      <rect x="6" y="3" width="2" height="2"/>
+      <rect x="4" y="2" width="2" height="4"/>
+    </g>
+  </svg>`,
+  balle: `
+  <svg class="cat-prop-svg" viewBox="0 0 8 8" width="16" height="16" shape-rendering="crispEdges" aria-hidden="true">
+    <g fill="currentColor">
+      <rect x="3" y="0" width="2" height="1"/>
+      <rect x="2" y="1" width="4" height="1"/>
+      <rect x="1" y="2" width="6" height="4"/>
+      <rect x="2" y="6" width="4" height="1"/>
+      <rect x="3" y="7" width="2" height="1"/>
+    </g>
+  </svg>`,
+};
+
+function startActivity() {
+  const cat = pixelCat;
+  if (!cat) return;
+  for (const id of CAT_ACTIVITIES) cat.classList.remove(`act-${id}`);
+  if (catProp) {
+    catProp.remove?.();
+    catProp = null;
+  }
+  const id = CAT_ACTIVITIES[Math.floor(Math.random() * CAT_ACTIVITIES.length)];
+  catActivity = id;
+  cat.classList.add(`act-${id}`);
+  const propSvg = CAT_PROP_SVGS[id];
+  if (propSvg) {
+    catProp = document.createElement('span');
+    catProp.className = `cat-prop prop-${id}`;
+    catProp.setAttribute('aria-hidden', 'true');
+    catProp.innerHTML = propSvg;
+    cat.appendChild(catProp);
+  }
+}
+
+function stopActivity() {
+  if (!pixelCat) return;
+  for (const id of CAT_ACTIVITIES) pixelCat.classList.remove(`act-${id}`);
+  if (catProp) {
+    catProp.remove?.();
+    catProp = null;
+  }
+  catActivity = null;
+}
+
+function cancelCatGlide() {
+  if (catGlideTimer) {
+    clearTimeout(catGlideTimer);
+    catGlideTimer = null;
+  }
+  if (pixelCat) {
+    pixelCat.classList.remove('returning');
+    pixelCat.style.left = '';
+  }
+}
+
+// Rejoint en douceur le coin droit depuis sa position de patrouille.
+// Sans getComputedStyle (tests vm), retour immédiat.
+function glidePixelCatHome(cat, done) {
+  if (typeof getComputedStyle !== 'function') {
+    done();
+    return;
+  }
+  const currentLeft = parseFloat(getComputedStyle(cat).left);
+  if (!Number.isFinite(currentLeft)) {
+    done();
+    return;
+  }
+  cat.classList.add('returning');
+  cat.style.left = `${currentLeft}px`;
+  void cat.offsetWidth;
+  cat.style.left = '';
+  catGlideTimer = setTimeout(() => {
+    catGlideTimer = null;
+    if (pixelCat) {
+      pixelCat.classList.remove('returning');
+      pixelCat.style.left = '';
+    }
+    done();
+  }, 750);
+}
+
 function setPixelCatState(state) {
+  if (state !== 'sleeping') cancelCatGlide();
   const cat = hostPixelCatOnInput();
   if (!cat) return;
   if (state === 'walking') {
     cat.className = 'pixel-cat walking';
     if (pixelCatState !== 'awake') {
-      cat.innerHTML = PIXEL_CAT_SVG;
+      cat.innerHTML = PIXEL_CAT_WALK_SVG;
       pixelCatState = 'awake';
     }
-    // Ne re-tire le décor qu'en entrant en patrouille, pas à chaque appel.
-    if (!catScenery || catScenery.hidden) startScenery();
+    // Décor et activité re-tirés au sort à chaque nouvelle mission.
+    if (!catScenery || catScenery.hidden) {
+      startScenery();
+      startActivity();
+    }
   } else if (state === 'attentive') {
+    stopActivity();
     cat.className = 'pixel-cat attentive';
     if (pixelCatState !== 'alert') {
       cat.innerHTML = PIXEL_CAT_ALERT_SVG;
@@ -551,8 +675,15 @@ function setPixelCatState(state) {
     }
     stopScenery();
   } else {
-    sleepPixelCat();
     stopScenery();
+    stopActivity();
+    if (catGlideTimer) return; // retour déjà en cours
+    if (pixelCatState === 'awake') {
+      // Laisse le chat revenir en douceur au coin droit avant de se recoucher.
+      glidePixelCatHome(cat, () => sleepPixelCat());
+    } else {
+      sleepPixelCat();
+    }
   }
 }
 

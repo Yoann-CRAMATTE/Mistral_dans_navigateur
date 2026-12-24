@@ -1854,27 +1854,201 @@ body {
   image-rendering: pixelated;
 }
 
-/* Le chat est perché sur le coin haut-droit de la case de saisie : il tapote de la patte et remue la queue quand l'agent travaille. */
-.pixel-cat.walking .cat-paw {
-  animation: cat-paw-tap 0.45s steps(2, end) infinite alternate;
-}
-
-.pixel-cat.walking .cat-tail {
-  animation: cat-tail-wag 0.8s steps(2, end) infinite alternate;
-}
-
-/* Patrouille pendant le travail : allers-retours sur la barre, demi-tour à chaque bout.
-   Le chat regarde à gauche par défaut (queue à droite) : scaleX(-1) le tourne vers la droite. */
+/* Patrouille pendant le travail : le chat de profil à quatre pattes part du
+   coin droit, traverse la barre et fait demi-tour à chaque extrémité.
+   Il regarde à gauche par défaut : scaleX(-1) le tourne vers la droite. */
 .pixel-cat.walking {
+  top: -28px;
+  left: calc(100% - 54px);
+  width: 40px;
+  height: 36px;
   animation: cat-patrol 7s linear infinite;
 }
 
 @keyframes cat-patrol {
-  0%   { left: 8px;               transform: scaleX(-1); }
-  49%  { left: calc(100% - 46px); transform: scaleX(-1); }
-  50%  { left: calc(100% - 46px); transform: scaleX(1); }
-  99%  { left: 8px;               transform: scaleX(1); }
-  100% { left: 8px;               transform: scaleX(-1); }
+  0%   { left: calc(100% - 54px); transform: scaleX(1); }
+  49%  { left: 8px;               transform: scaleX(1); }
+  50%  { left: 8px;               transform: scaleX(-1); }
+  99%  { left: calc(100% - 54px); transform: scaleX(-1); }
+  100% { left: calc(100% - 54px); transform: scaleX(1); }
+}
+
+/* Retour en douceur au coin droit avant de se recoucher. */
+.pixel-cat.returning {
+  animation: none;
+  transition: left 0.7s ease-in-out;
+  transform: scaleX(-1);
+}
+
+/* Cycle de marche : les diagonales de pattes alternent. */
+.pixel-cat.walking .leg-fl,
+.pixel-cat.walking .leg-br {
+  animation: cat-legs-a 0.6s steps(1, end) infinite;
+}
+
+.pixel-cat.walking .leg-fr,
+.pixel-cat.walking .leg-bl {
+  animation: cat-legs-b 0.6s steps(1, end) infinite;
+}
+
+@keyframes cat-legs-a {
+  0% { transform: translateX(2px); }
+  50% { transform: translateX(-2px); }
+}
+
+@keyframes cat-legs-b {
+  0% { transform: translateX(-2px); }
+  50% { transform: translateX(2px); }
+}
+
+/* Queue qui gigote, rotation autour de sa base. */
+.pixel-cat.walking .tail {
+  transform-box: fill-box;
+  transform-origin: 0% 100%;
+  animation: cat-tail-wag-side 0.7s ease-in-out infinite alternate;
+}
+
+@keyframes cat-tail-wag-side {
+  from { transform: rotate(-10deg); }
+  to { transform: rotate(12deg); }
+}
+
+/* --- Activités tirées au sort à chaque mission --- */
+
+/* Course : pattes rapides, corps qui rebondit, patrouille plus rapide. */
+.pixel-cat.walking.act-course { animation-duration: 4.5s; }
+.pixel-cat.walking.act-course .leg-fl,
+.pixel-cat.walking.act-course .leg-fr,
+.pixel-cat.walking.act-course .leg-bl,
+.pixel-cat.walking.act-course .leg-br { animation-duration: 0.3s; }
+.pixel-cat.walking.act-course .pixel-cat-svg { animation: cat-body-bob 0.3s ease-in-out infinite alternate; }
+
+@keyframes cat-body-bob {
+  from { transform: translateY(0); }
+  to { transform: translateY(-2px); }
+}
+
+/* Saute : petits bonds pendant la marche. */
+.pixel-cat.walking.act-saute .pixel-cat-svg { animation: cat-hop 0.45s ease-in-out infinite alternate; }
+
+@keyframes cat-hop {
+  from { transform: translateY(0); }
+  to { transform: translateY(-5px); }
+}
+
+/* Creuse : tête baissée, pattes avant qui grattent le sol. */
+.pixel-cat.walking.act-creuse .head { transform: translateY(2px); }
+.pixel-cat.walking.act-creuse .leg-fl { animation: cat-dig-a 0.25s steps(2, end) infinite; }
+.pixel-cat.walking.act-creuse .leg-fr { animation: cat-dig-b 0.25s steps(2, end) infinite; }
+.pixel-cat.walking.act-creuse .leg-bl,
+.pixel-cat.walking.act-creuse .leg-br { animation: none; }
+
+@keyframes cat-dig-a {
+  0% { transform: translate(-2px, -1px); }
+  50% { transform: translate(2px, 1px); }
+}
+
+@keyframes cat-dig-b {
+  0% { transform: translate(2px, 1px); }
+  50% { transform: translate(-2px, -1px); }
+}
+
+/* Souris : le chat court après une souris qui file devant lui. */
+.pixel-cat.walking.act-souris { animation-duration: 5s; }
+.pixel-cat.walking.act-souris .leg-fl,
+.pixel-cat.walking.act-souris .leg-fr,
+.pixel-cat.walking.act-souris .leg-bl,
+.pixel-cat.walking.act-souris .leg-br { animation-duration: 0.3s; }
+
+/* Papillon : le chat lève la tête pour suivre le papillon. */
+.pixel-cat.walking.act-papillon .head { transform: translateY(-1px); }
+
+/* Balle : le chat bondit après sa balle. */
+.pixel-cat.walking.act-balle .pixel-cat-svg { animation: cat-hop 0.5s ease-in-out infinite alternate; }
+
+/* Fier : queue dressée qui fouette, tête haute, marche lente. */
+.pixel-cat.walking.act-fier { animation-duration: 9s; }
+.pixel-cat.walking.act-fier .head { transform: translateY(-1px); }
+.pixel-cat.walking.act-fier .tail {
+  animation: cat-tail-proud 0.35s ease-in-out infinite alternate;
+}
+.pixel-cat.walking.act-fier .leg-fl,
+.pixel-cat.walking.act-fier .leg-fr,
+.pixel-cat.walking.act-fier .leg-bl,
+.pixel-cat.walking.act-fier .leg-br { animation-duration: 0.9s; }
+
+@keyframes cat-tail-proud {
+  from { transform: rotate(-40deg); }
+  to { transform: rotate(-25deg); }
+}
+
+/* Rampe : corps baissé, queue basse, pas feutrés. */
+.pixel-cat.walking.act-rampe { animation-duration: 10s; }
+.pixel-cat.walking.act-rampe .pixel-cat-svg {
+  transform: translateY(4px) scaleY(0.8);
+  transform-origin: 50% 100%;
+}
+.pixel-cat.walking.act-rampe .tail { transform: rotate(25deg); animation: none; }
+.pixel-cat.walking.act-rampe .leg-fl,
+.pixel-cat.walking.act-rampe .leg-fr,
+.pixel-cat.walking.act-rampe .leg-bl,
+.pixel-cat.walking.act-rampe .leg-br { animation-duration: 0.9s; }
+
+/* Somnambule : il marche en dormant, les Z flottent au-dessus de lui. */
+.pixel-cat.walking.act-somnambule { animation-duration: 10s; }
+.pixel-cat.walking.act-somnambule .cat-z {
+  opacity: 1;
+  animation: cat-z 1.8s ease-in-out infinite;
+}
+.pixel-cat.walking.act-somnambule .leg-fl,
+.pixel-cat.walking.act-somnambule .leg-fr,
+.pixel-cat.walking.act-somnambule .leg-bl,
+.pixel-cat.walking.act-somnambule .leg-br { animation-duration: 0.9s; }
+
+/* Accessoires des activités (enfants du chat, suivent ses déplacements). */
+.cat-prop {
+  position: absolute;
+  pointer-events: none;
+  color: var(--text-secondary);
+  z-index: 1;
+}
+
+.cat-prop-svg { display: block; }
+
+/* Souris : file devant le chat en zigzaguant. */
+.prop-souris {
+  left: -26px;
+  bottom: 4px;
+  animation: prop-mouse-flee 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes prop-mouse-flee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-10px); }
+}
+
+/* Papillon : vole au-dessus de la tête en papillonnant. */
+.prop-papillon {
+  left: 2px;
+  bottom: 30px;
+  animation: prop-butterfly 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes prop-butterfly {
+  from { transform: translate(0, 0) rotate(-8deg); }
+  to { transform: translate(6px, -6px) rotate(8deg); }
+}
+
+/* Balle : rebondit devant le chat. */
+.prop-balle {
+  left: -18px;
+  bottom: 2px;
+  animation: prop-ball-bounce 0.5s ease-in-out infinite alternate;
+}
+
+@keyframes prop-ball-bounce {
+  from { transform: translateY(0); }
+  to { transform: translateY(-10px); }
 }
 
 /* Tête levée pendant la frappe : petit balancement d'attention. */
@@ -1962,16 +2136,6 @@ body {
   animation: cat-z 1.8s 0.3s ease-in-out infinite;
 }
 
-@keyframes cat-paw-tap {
-  from { transform: translateY(0); }
-  to { transform: translateY(-1px); }
-}
-
-@keyframes cat-tail-wag {
-  from { transform: translateX(0); }
-  to { transform: translateX(-1px); }
-}
-
 @keyframes cat-z {
   0%, 100% { transform: translateY(0); opacity: 0.45; }
   50% { transform: translateY(-1.5px); opacity: 1; }
@@ -1982,9 +2146,17 @@ body {
     animation: none;
   }
 
-  .pixel-cat.walking .cat-paw,
-  .pixel-cat.walking .cat-tail,
   .pixel-cat.sleeping .cat-z {
+    animation: none;
+  }
+
+  .pixel-cat.walking .leg-fl,
+  .pixel-cat.walking .leg-fr,
+  .pixel-cat.walking .leg-bl,
+  .pixel-cat.walking .leg-br,
+  .pixel-cat.walking .tail,
+  .pixel-cat.walking .pixel-cat-svg,
+  .cat-prop {
     animation: none;
   }
 

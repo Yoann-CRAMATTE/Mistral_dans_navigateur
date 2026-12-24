@@ -55,6 +55,14 @@ function createElement(id) {
       this.children.push(child);
       child.parentElement = this;
     },
+    remove() {
+      if (this.parentElement) {
+        const siblings = this.parentElement.children;
+        const index = siblings.indexOf(this);
+        if (index >= 0) siblings.splice(index, 1);
+      }
+      this.parentElement = null;
+    },
     append() {},
     querySelector() { return null; },
     querySelectorAll() { return []; },
@@ -502,7 +510,7 @@ describe('Sidebar - chat pixel', () => {
 
     vm.runInContext('isWaitingForResponse = true', context);
     context.updatePixelCatState();
-    assert.strictEqual(cat.className, 'pixel-cat walking');
+    assert.match(cat.className, /^pixel-cat walking/);
     assert.match(cat.innerHTML, /pixel-cat-svg/);
     assert.match(cat.innerHTML, /data-eyes="open"/);
 
@@ -531,7 +539,7 @@ describe('Sidebar - chat pixel', () => {
     const container = getElement('inputContainer');
     const cat = container.children.find((c) => String(c.className).startsWith('pixel-cat'));
     assert.ok(cat, 'le chat doit être sur la case de saisie pendant l’attente');
-    assert.strictEqual(cat.className, 'pixel-cat walking');
+    assert.match(cat.className, /^pixel-cat walking/);
     assert.strictEqual(
       assistant.text.children.some((c) => String(c.className).startsWith('pixel-cat')),
       false,
@@ -547,16 +555,16 @@ describe('Sidebar - chat pixel', () => {
     const css = readFileSync(new URL('../src/sidebar/sidebar.css', import.meta.url), 'utf8');
     assert.match(css, /\.message\.assistant \.message-text\s*\{[^}]*background:\s*var\(--bg-secondary\)/s);
     assert.match(css, /\.message\.assistant \.message-text\s*\{[^}]*position:\s*relative/s);
-    assert.match(css, /@keyframes cat-paw-tap/);
-    assert.match(css, /@keyframes cat-tail-wag/);
-    assert.match(css, /\.pixel-cat\.walking \.cat-paw\s*\{[^}]*animation:/s);
-    assert.match(css, /\.pixel-cat\.walking \.cat-tail\s*\{[^}]*animation:/s);
+    assert.match(css, /@keyframes cat-legs-a/);
+    assert.match(css, /@keyframes cat-legs-b/);
+    assert.match(css, /@keyframes cat-tail-wag-side/);
+    assert.match(css, /\.pixel-cat\.walking \.leg-fl[^{]*\{[^}]*animation:/s);
     assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.pixel-cat/);
   });
 
   it('utilise la couleur du thème pour les parties sombres du chat', () => {
     const css = readFileSync(new URL('../src/sidebar/sidebar.css', import.meta.url), 'utf8');
-    const svg = sidebarSource.match(/const PIXEL_CAT_SVG = `([\s\S]*?)`;/)?.[1] || '';
+    const svg = sidebarSource.match(/const PIXEL_CAT_WALK_SVG = `([\s\S]*?)`;/)?.[1] || '';
     assert.doesNotMatch(svg, /#17171E/i);
     assert.match(svg, /fill="currentColor"/);
     assert.match(css, /\.pixel-cat-svg\s*\{[^}]*color:\s*var\(--text-primary\)/s);
@@ -653,7 +661,7 @@ describe('Sidebar - chat noir sur la case de saisie', () => {
 
     vm.runInContext('isWaitingForResponse = true', context);
     context.updatePixelCatState();
-    assert.strictEqual(cat.className, 'pixel-cat walking');
+    assert.match(cat.className, /^pixel-cat walking/);
     assert.match(cat.innerHTML, /data-eyes="open"/);
 
     vm.runInContext('isWaitingForResponse = false', context);
@@ -737,7 +745,7 @@ describe('Sidebar - chat noir : patrouille, décor et tête levée', () => {
     vm.runInContext('isWaitingForResponse = true', context);
     context.updatePixelCatState();
     const cat = findCat(getElement);
-    assert.strictEqual(cat.className, 'pixel-cat walking');
+    assert.match(cat.className, /^pixel-cat walking/);
     const scenery = findScenery(getElement);
     assert.ok(scenery, 'le décor doit être créé');
     assert.strictEqual(scenery.hidden, false);
@@ -755,15 +763,48 @@ describe('Sidebar - chat noir : patrouille, décor et tête levée', () => {
     vm.runInContext('isWaitingForResponse = true', context);
     context.updatePixelCatState();
     getElement('messageInput').dispatch('input');
-    assert.strictEqual(findCat(getElement).className, 'pixel-cat walking');
+    assert.match(findCat(getElement).className, /^pixel-cat walking/);
+  });
+
+  it('tire une activité au sort à chaque mission, avec accessoire si prévu', () => {
+    const { context, getElement } = loadSidebar();
+    context.setupEventListeners();
+    // 0.45 → index 4 → « souris » (activité avec accessoire).
+    vm.runInContext('Math.random = () => 0.45', context);
+    vm.runInContext('isWaitingForResponse = true', context);
+    context.updatePixelCatState();
+    const cat = findCat(getElement);
+    assert.match(cat.className, /act-souris/);
+    const prop = cat.children.find((c) => String(c.className).startsWith('cat-prop'));
+    assert.ok(prop, 'accessoire souris présent');
+    assert.match(prop.className, /prop-souris/);
+    assert.match(prop.innerHTML, /cat-prop-svg/);
+
+    // Nouvelle mission : activité re-tirée, ancien accessoire retiré.
+    vm.runInContext('isWaitingForResponse = false', context);
+    context.updatePixelCatState();
+    vm.runInContext('Math.random = () => 0.05', context); // index 0 → « marche »
+    vm.runInContext('isWaitingForResponse = true', context);
+    context.updatePixelCatState();
+    assert.match(cat.className, /act-marche/);
+    assert.doesNotMatch(cat.className, /act-souris/);
+    assert.strictEqual(
+      cat.children.some((c) => String(c.className).startsWith('cat-prop')),
+      false,
+      'accessoire de la mission précédente retiré'
+    );
   });
 
   it('dessine la patrouille, le décor et le mouvement réduit', () => {
     const css = readFileSync(new URL('../src/sidebar/sidebar.css', import.meta.url), 'utf8');
-    assert.match(css, /@keyframes cat-patrol/);
+    assert.match(css, /@keyframes cat-patrol\s*\{\s*0%\s*\{[^}]*calc\(100% - 54px\)/s, 'patrouille qui part du coin droit');
     assert.match(css, /@keyframes scenery-pass/);
     assert.match(css, /\.cat-scenery\s*\{[^}]*overflow:\s*hidden/s);
     assert.match(css, /\.pixel-cat\s*\{[^}]*left:\s*calc/s, 'position de repos au coin droit via left');
+    assert.match(css, /\.pixel-cat\.walking\.act-course/, 'activité course');
+    assert.match(css, /\.pixel-cat\.walking\.act-creuse/, 'activité creuse');
+    assert.match(css, /\.prop-souris/, 'accessoire souris');
+    assert.match(css, /\.pixel-cat\.returning\s*\{[^}]*transition:/s, 'retour en douceur');
     const reduced = css.slice(css.lastIndexOf('@media (prefers-reduced-motion: reduce)'));
     assert.match(reduced, /\.pixel-cat\.walking\s*\{[^}]*animation:\s*none/s);
     assert.match(reduced, /\.scenery-item\s*\{[^}]*animation:\s*none/s);
