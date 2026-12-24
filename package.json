@@ -20,6 +20,7 @@
     "validate": "node validate.js",
     "build": "bash scripts/package.sh",
     "package": "bash scripts/package.sh",
+    "package:store": "node scripts/package-store.mjs",
     "clean": "rm -rf dist/ *.zip"
   },
   "keywords": [
