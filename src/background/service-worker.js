@@ -5,6 +5,7 @@
  */
 
 import { sendLocal, resetLocal, stopLocal } from './local-engine.js';
+import { STORE_BUILD } from '../shared/build-flag.js';
 import { runBrowserTask, configureLiveTools } from './browser-agent.js';
 import { startWorkIndicator, stopWorkIndicator, stopAllWorkIndicators } from './work-indicator.js';
 import {
@@ -1489,7 +1490,9 @@ chrome.runtime.onConnect.addListener((port) => {
             const generation = ++agentGeneration;
             agentStop = false;
             // Moteur local (prototype) : pas de clé API, la réponse vient de Vibe via l'hôte natif
-            const { engine } = await chrome.storage.local.get('engine');
+            const { engine: storedEngine } = await chrome.storage.local.get('engine');
+            // Build store (STORE_BUILD) : clé API uniquement, pas d'hôte natif disponible.
+            const engine = STORE_BUILD ? 'api' : storedEngine;
             if (stopPendingAgentMessage(port, generation)) break;
             if (engine === 'local') {
               configureLiveTools({ requestPermission: requestUserPermission, originalTask: message.content });
