@@ -582,15 +582,17 @@ async function testConnection() {
   
   try {
     const response = await chrome.runtime.sendMessage({
-      type: 'VALIDATE_API_KEY',
+      type: 'CHECK_CONNECTION',
       apiKey: apiKey
     });
-    
-    if (response.valid) {
-      showConnectionStatus('Connexion réussie ! Cliquez sur Enregistrer pour garder cette clé.', 'success');
+
+    if (response?.status === 'ok') {
+      showConnectionStatus(`Connexion réussie · ${response.count} modèles accessibles. Cliquez sur Enregistrer pour garder cette clé.`, 'success');
       currentSettings.apiKey = apiKey;
+    } else if (response?.status === 'invalid') {
+      showConnectionStatus(`Clé API invalide (HTTP ${response.httpStatus ?? '?'}). Vérifiez-la sur console.mistral.ai.`, 'error');
     } else {
-      showConnectionStatus('Clé API invalide', 'error');
+      showConnectionStatus(`Vérification impossible : ${response?.error || 'réseau indisponible'}`, 'error');
     }
   } catch (error) {
     showConnectionStatus(`Erreur: ${error.message}`, 'error');

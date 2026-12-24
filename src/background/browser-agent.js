@@ -53,7 +53,7 @@ function fn(name, description, properties, required = []) {
   return { type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } };
 }
 
-const SYSTEM_PROMPT = [
+export const SYSTEM_PROMPT = [
   "Tu es Vibe, un assistant intégré au navigateur de l'utilisateur.",
   "Si la question peut se répondre seule, réponds directement, sans outil.",
   "Si l'utilisateur demande de lire, chercher, cliquer ou faire quelque chose dans la page, utilise les outils : lis le texte ou fais une capture pour voir la page, puis agis étape par étape. Privilégie click_element et le libellé réel du bouton plutôt que des coordonnées.",
@@ -62,6 +62,9 @@ const SYSTEM_PROMPT = [
   "Tu peux ouvrir un nouvel onglet avec open_tab et faire une recherche avec search_web sans lire l’onglet actif. Tu peux aussi travailler sur plusieurs onglets (5 maximum par tâche) : liste-les avec list_tabs, puis cible un onglet avec tabId.",
   "Si l'utilisateur demande un nouvel onglet pour chaque site, utilise open_tab ou research_sources pour CHAQUE destination. N'utilise jamais navigate dans ce cas : navigate réutilise l'onglet cible. Ne regroupe pas plusieurs sites dans le même onglet.",
   "Pour comparer plusieurs sites, utilise research_sources avec une URL de recherche contenant {{query}} pour chaque source. Les onglets sont ouverts et lus séquentiellement ; présente ensuite les résultats dans un tableau comparatif concis.",
+  "Pour toute tâche qui demande plusieurs actions, commence ta première réponse par un plan numéroté : une ligne « Plan : » puis « 1. … », « 2. … », etc., une étape par appel d'outil, dans l'ordre d'exécution.",
+  "Exécute tes actions une par une, dans l'ordre du plan, en attendant le résultat de chacune avant de passer à la suivante : jamais plusieurs actions en parallèle, même sur des onglets différents. Seule la lecture de plusieurs pages peut être parallélisée.",
+  "Si la demande implique de consulter ou comparer plusieurs sources (sites, marques, produits, prix), ouvre toi-même les onglets nécessaires avec research_sources ou open_tab, sans demander de confirmation : ouvrir des onglets pour lire est une action passive, pas engageante. Les onglets ainsi ouverts sont regroupés automatiquement dans un groupe nommé.",
   "Réponds en français, de façon concise, et dis clairement ce que tu as fait."
 ].join('\n');
 
@@ -628,10 +631,26 @@ async function callMistral(apiKey, model, messages, allowTools, signal) {
 }
 
 /**
- * @param {object} o { task, history, apiKey, model, emit(text), shouldStop(), signal }
+ * Extrait un plan numéroté du texte d'une réponse du modèle.
+ * Formats acceptés : « 1. … », « 1) … » (avec espaces éventuels).
+ * Il faut au moins 2 étapes pour considérer qu'il s'agit d'un plan.
+ * @returns {string[]} les libellés d'étapes, dans l'ordre
+ */
+export function parsePlan(text) {
+  if (typeof text !== 'string') return [];
+  const items = [];
+  for (const line of text.split('\n')) {
+    const match = line.match(/^\s*\d+[.)]\s+(.+?)\s*$/);
+    if (match) items.push(match[1]);
+  }
+  return items.length >= 2 ? items : [];
+}
+
+/**
+ * @param {object} o { task, history, apiKey, model, emit(text), shouldStop(), signal, onPlan(items), onPlanStep(index) }
  * @returns {Promise<string>} la réponse finale (déjà envoyée par emit)
  */
-export async function runBrowserTask({ task, history = [], apiKey, model, allowTools = true, emit, shouldStop, signal, onRecord = null, requestPermission = null }) {
+export async function runBrowserTask({ task, history = [], apiKey, model, allowTools = true, emit, shouldStop, signal, onRecord = null, requestPermission = null, onPlan = null, onPlanStep = null }) {
   const stopRequested = () => shouldStop() || signal?.aborted === true;
   const messages = [
     { role: 'system', content: allowTools ? SYSTEM_PROMPT : QUESTION_PROMPT },
@@ -639,6 +658,8 @@ export async function runBrowserTask({ task, history = [], apiKey, model, allowT
     { role: 'user', content: task }
   ];
   const ctx = { session: { attached: false }, shot: null, originalTask: task, apiKey, onRecord, tabIds: new Set(), requestPermission };
+  let planItems = null;
+  let toolCallsDone = 0;
   try {
     for (let step = 1; step <= MAX_STEPS; step++) {
       if (stopRequested()) return 'Arrêté.';
@@ -655,6 +676,16 @@ export async function runBrowserTask({ task, history = [], apiKey, model, allowT
       }
 
       messages.push({ role: 'assistant', content: reply.content ?? '', tool_calls: reply.tool_calls });
+
+      // Plan numéroté : extrait de la première réponse outillée qui en contient un
+      if (!planItems && onPlan) {
+        const items = parsePlan(reply.content);
+        if (items.length) {
+          planItems = items;
+          onPlan(items);
+        }
+      }
+
       const images = [];
 
       for (const call of reply.tool_calls) {
@@ -664,6 +695,9 @@ export async function runBrowserTask({ task, history = [], apiKey, model, allowT
         try { args = JSON.parse(call.function?.arguments || '{}'); } catch { /* arguments invalides */ }
         emit(`• ${describe(name, args)}`);
         const result = await runTool(name, args, ctx);
+        toolCallsDone += 1;
+        // Une étape du plan = un appel d'outil, dans l'ordre : on coche après chaque action terminée
+        if (planItems && onPlanStep && toolCallsDone <= planItems.length) onPlanStep(toolCallsDone);
         messages.push({ role: 'tool', name, tool_call_id: call.id, content: result.text });
         if (ctx.shot && name === 'take_screenshot') images.push(ctx.shot.dataUrl);
         if (stopRequested()) return 'Arrêté.';
@@ -694,6 +728,29 @@ export async function runBrowserTask({ task, history = [], apiKey, model, allowT
     if (ctx.session.attached) {
       await chrome.debugger.detach({ tabId: ctx.session.tabId }).catch(() => undefined);
     }
+    await groupTaskTabs(ctx);
+  }
+}
+
+/**
+ * Regroupe les onglets ouverts par l'agent dans un groupe nommé « Vibe : … »
+ * pour les distinguer des onglets personnels de l'utilisateur.
+ * Au moins 2 onglets sont nécessaires ; les onglets fermés entre-temps sont ignorés.
+ */
+async function groupTaskTabs(ctx) {
+  if (!ctx.tabIds || ctx.tabIds.size < 2 || !chrome.tabGroups?.group) return;
+  try {
+    const existing = [];
+    for (const tabId of ctx.tabIds) {
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      if (tab) existing.push(tabId);
+    }
+    if (existing.length < 2) return;
+    const groupId = await chrome.tabGroups.group({ tabIds: existing });
+    const label = String(ctx.originalTask || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    await chrome.tabGroups.update(groupId, { title: label ? `Vibe : ${label}` : 'Vibe', color: 'orange' });
+  } catch (error) {
+    console.warn('Groupement des onglets impossible :', error?.message);
   }
 }
 

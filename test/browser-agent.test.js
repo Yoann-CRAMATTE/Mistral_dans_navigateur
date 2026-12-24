@@ -1,8 +1,9 @@
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 
 import { installBrowserMock, createToolContext } from './helpers/browser-mock.js';
-import { runTool, runLiveTool, configureLiveTools, runBrowserTask } from '../src/background/browser-agent.js';
+import { runTool, runLiveTool, configureLiveTools, runBrowserTask, parsePlan, SYSTEM_PROMPT } from '../src/background/browser-agent.js';
 import { listSitePermissions } from '../src/shared/site-access.js';
 import { stopAllWorkIndicators } from '../src/background/work-indicator.js';
 
@@ -581,5 +582,189 @@ describe('Agent navigateur - recherche multi-sources', () => {
     assert.strictEqual(targetCall.args[0], 'Tout refuser');
     assert.strictEqual(calls.cdp.length, 2);
     assert.strictEqual(JSON.parse(result.text)[0].text, 'Texte un');
+  });
+});
+
+describe('Agent navigateur - plan numéroté et exécution séquentielle', () => {
+  it('parsePlan extrait les étapes numérotées (formats « 1. » et « 1) »)', () => {
+    assert.deepStrictEqual(
+      parsePlan('Plan :\n1. Ouvrir le site A\n2. Lire le texte\n3) Comparer les prix'),
+      ['Ouvrir le site A', 'Lire le texte', 'Comparer les prix'],
+    );
+    assert.deepStrictEqual(parsePlan('  1.  Première étape  \n2. Deuxième'), ['Première étape', 'Deuxième']);
+  });
+
+  it('parsePlan ignore les textes sans liste numérotée ou à une seule étape', () => {
+    assert.deepStrictEqual(parsePlan('Bonjour, je vais vous aider.'), []);
+    assert.deepStrictEqual(parsePlan('1. Seule étape'), []);
+    assert.deepStrictEqual(parsePlan(''), []);
+    assert.deepStrictEqual(parsePlan(null), []);
+  });
+
+  it('émet le plan puis coche chaque étape après l’action correspondante, dans l’ordre', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
+    const originalFetch = globalThis.fetch;
+    let apiCall = 0;
+    globalThis.fetch = async () => {
+      apiCall += 1;
+      const message = apiCall === 1
+        ? {
+            content: 'Plan :\n1. Ouvrir le site A\n2. Ouvrir le site B',
+            tool_calls: [
+              { id: 'c1', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://a.example/' }) } },
+              { id: 'c2', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://b.example/' }) } },
+            ],
+          }
+        : { content: 'Comparaison terminée.' };
+      return { ok: true, json: async () => ({ choices: [{ message }] }) };
+    };
+
+    const plans = [];
+    const steps = [];
+    try {
+      const final = await runBrowserTask({
+        task: 'Compare A et B',
+        apiKey: 'test',
+        model: 'test',
+        emit() {},
+        shouldStop: () => false,
+        onPlan: (items) => { plans.push(items); calls.events.push('plan'); },
+        onPlanStep: (index) => { steps.push(index); calls.events.push(`step:${index}`); },
+      });
+
+      assert.strictEqual(final, 'Comparaison terminée.');
+      assert.deepStrictEqual(plans, [['Ouvrir le site A', 'Ouvrir le site B']]);
+      assert.deepStrictEqual(steps, [1, 2]);
+      // Séquentialité verrouillée : chaque action termine avant la suivante, et le tick suit l’action
+      assert.deepStrictEqual(calls.events, [
+        'plan',
+        'create:https://a.example/',
+        'step:1',
+        'create:https://b.example/',
+        'step:2',
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('ne coche pas au-delà du nombre d’étapes du plan', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
+    const originalFetch = globalThis.fetch;
+    let apiCall = 0;
+    globalThis.fetch = async () => {
+      apiCall += 1;
+      const message = apiCall === 1
+        ? {
+            content: 'Plan :\n1. Ouvrir A\n2. Ouvrir B',
+            tool_calls: [
+              { id: 'c1', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://a.example/' }) } },
+              { id: 'c2', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://b.example/' }) } },
+              { id: 'c3', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://c.example/' }) } },
+            ],
+          }
+        : { content: 'Terminé.' };
+      return { ok: true, json: async () => ({ choices: [{ message }] }) };
+    };
+
+    const steps = [];
+    try {
+      await runBrowserTask({
+        task: 'Trois onglets',
+        apiKey: 'test',
+        model: 'test',
+        emit() {},
+        shouldStop: () => false,
+        onPlan: () => {},
+        onPlanStep: (index) => steps.push(index),
+      });
+      assert.deepStrictEqual(steps, [1, 2], 'pas de tick au-delà du plan');
+      assert.strictEqual(calls.create.length, 3, 'les 3 actions ont bien été exécutées');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('le prompt système impose le plan numéroté et les actions séquentielles', () => {
+    assert.match(SYSTEM_PROMPT, /plan numéroté/i);
+    assert.match(SYSTEM_PROMPT, /une par une/i);
+    assert.match(SYSTEM_PROMPT, /jamais plusieurs actions en parallèle/i);
+  });
+});
+
+describe('Agent navigateur - ouverture automatique et groupe d’onglets', () => {
+  it('le prompt système impose l’ouverture automatique des onglets multi-sources', () => {
+    assert.match(SYSTEM_PROMPT, /ouvre toi-même les onglets/i);
+    assert.match(SYSTEM_PROMPT, /sans demander de confirmation/i);
+  });
+
+  it('regroupe les onglets ouverts par l’agent dans un groupe nommé « Vibe : … »', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
+    const originalFetch = globalThis.fetch;
+    let apiCall = 0;
+    globalThis.fetch = async () => {
+      apiCall += 1;
+      const message = apiCall === 1
+        ? {
+            content: 'Plan :\n1. Ouvrir A\n2. Ouvrir B',
+            tool_calls: [
+              { id: 'c1', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://a.example/' }) } },
+              { id: 'c2', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://b.example/' }) } },
+            ],
+          }
+        : { content: 'Terminé.' };
+      return { ok: true, json: async () => ({ choices: [{ message }] }) };
+    };
+
+    try {
+      await runBrowserTask({
+        task: 'Compare A et B',
+        apiKey: 'test',
+        model: 'test',
+        emit() {},
+        shouldStop: () => false,
+      });
+
+      const group = calls.tabGroups.find((c) => c.method === 'group');
+      const update = calls.tabGroups.find((c) => c.method === 'update');
+      assert.ok(group, 'groupe créé');
+      assert.deepStrictEqual(group.tabIds, [101, 102], 'les deux onglets ouverts par l’agent');
+      assert.ok(update, 'groupe renommé');
+      assert.strictEqual(update.groupId, 77);
+      assert.strictEqual(update.title, 'Vibe : Compare A et B');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('ne crée pas de groupe pour un seul onglet ouvert', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
+    const originalFetch = globalThis.fetch;
+    let apiCall = 0;
+    globalThis.fetch = async () => {
+      apiCall += 1;
+      const message = apiCall === 1
+        ? { content: '', tool_calls: [{ id: 'c1', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://a.example/' }) } }] }
+        : { content: 'Terminé.' };
+      return { ok: true, json: async () => ({ choices: [{ message }] }) };
+    };
+
+    try {
+      await runBrowserTask({
+        task: 'Ouvre A',
+        apiKey: 'test',
+        model: 'test',
+        emit() {},
+        shouldStop: () => false,
+      });
+      assert.strictEqual(calls.tabGroups.length, 0, 'pas de groupe pour un seul onglet');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('le manifest déclare la permission tabGroups', () => {
+    const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+    assert.ok(manifest.permissions.includes('tabGroups'), 'permission tabGroups présente');
   });
 });

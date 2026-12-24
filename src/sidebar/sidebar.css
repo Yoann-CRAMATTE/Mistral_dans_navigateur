@@ -1950,3 +1950,52 @@ body {
 :root[data-theme="dark"] .input-cat-img {
   filter: none;
 }
+
+/* Plan numéroté de l'agent : checklist qui se coche étape par étape */
+.agent-plan {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--bg-primary);
+}
+
+.agent-plan-title {
+  margin-bottom: 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.agent-plan-list {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+  counter-reset: agent-step;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agent-plan-step {
+  counter-increment: agent-step;
+  display: flex;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.agent-plan-step::before {
+  content: counter(agent-step) '. ';
+  color: var(--text-muted);
+}
+
+.agent-plan-step.done {
+  color: var(--text-muted);
+}
+
+.agent-plan-step.done::before {
+  content: '✓ ';
+  color: var(--success-color);
+}

@@ -163,6 +163,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.theme) {
     applyTheme(changes.theme.newValue);
   }
+  if (area === 'local' && changes.apiKey) {
+    // La clé a changé (Options) : on revalide la connexion affichée
+    updateConnectionStatus();
+  }
 });
 
 // Initiales tirées du profil (Options → Profil) ; « U » si aucun profil
@@ -770,6 +774,14 @@ function handleChatMessage(message) {
     case 'CHUNK':
       appendMessageChunk(message.chunk);
       break;
+
+    case 'PLAN':
+      renderAgentPlan(message.items || []);
+      break;
+
+    case 'PLAN_STEP':
+      tickAgentPlanStep(message.index);
+      break;
       
     case 'COMPLETE':
       hidePermissionCard();
@@ -787,7 +799,8 @@ function handleChatMessage(message) {
       addReplyActions(assistant);
       if (message.response !== 'Arrêté.') globalThis.VibeSound?.playComplete?.();
       saveCurrentConversation();
-      setConnectionStatus('Connecté', 'ok');
+      // Rafraîchit l'indicateur de connexion validé (« Connecté · N modèles »)
+      updateConnectionStatus();
       break;
       
     case 'ERROR':
@@ -860,30 +873,60 @@ function respondToPermission(approved, scope = 'once') {
 // Gestion de l'interface
 // ============================================
 
+// state : 'ok' (vert), 'billing'/'error' (rouge), 'off' (gris)
+function setConnectionStatus(label, state) {
+  const dot = elements.connectionStatus.querySelector('.status-dot');
+  dot.classList.toggle('disconnected', state === 'off');
+  dot.classList.toggle('error', state === 'billing' || state === 'error');
+  elements.connectionStatus.querySelector('.status-text').textContent = label;
+}
+
+// Masque une clé API pour l'infobulle : seuls les 4 derniers caractères restent visibles
+function maskApiKey(apiKey) {
+  if (!apiKey) return '';
+  return `•••• ${String(apiKey).slice(-4)}`;
+}
+
 async function updateConnectionStatus() {
   const response = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
-  const statusDot = elements.connectionStatus.querySelector('.status-dot');
-  const statusText = elements.connectionStatus.querySelector('.status-text');
-  // Moteur local (prototype) : pas de clé API, Vibe répond via l'hôte natif
   const { engine } = await chrome.storage.local.get('engine');
   const local = engine === 'local';
-  const hasKey = local || Boolean(response?.settings?.apiKey);
-
-  statusDot.classList.toggle('disconnected', !hasKey);
-  statusText.textContent = local ? 'Vibe (local)' : hasKey ? 'Connecté' : 'Non connecté';
+  const apiKey = response?.settings?.apiKey || '';
+  const hasKey = local || Boolean(apiKey);
 
   // Sans clé API, la première chose proposée est la saisie de la clé
   elements.apiKeySetup.hidden = hasKey;
   elements.inputContainer.hidden = !hasKey;
-  return hasKey;
-}
 
-// state : 'ok' (vert), 'billing' (orange : clé valide, facturation inactive), 'off' (gris)
-function setConnectionStatus(label, state) {
-  const dot = elements.connectionStatus.querySelector('.status-dot');
-  dot.classList.toggle('disconnected', state === 'off');
-  dot.classList.toggle('error', state === 'billing');
-  elements.connectionStatus.querySelector('.status-text').textContent = label;
+  if (local) {
+    setConnectionStatus('Vibe (local)', 'ok');
+    elements.connectionStatus.title = 'Moteur local : Vibe répond via l’hôte natif, sans clé API.';
+    return hasKey;
+  }
+  if (!hasKey) {
+    setConnectionStatus('Non configuré', 'off');
+    elements.connectionStatus.title = 'Aucune clé API configurée — ajoutez-la dans les Options.';
+    return hasKey;
+  }
+
+  // Validation réelle de la clé auprès de Mistral (GET /v1/models)
+  let connection = null;
+  try {
+    connection = await chrome.runtime.sendMessage({ type: 'CHECK_CONNECTION' });
+  } catch (error) {
+    connection = { status: 'error', error: error?.message };
+  }
+  if (connection?.status === 'ok') {
+    setConnectionStatus(`Connecté · ${connection.count} modèles`, 'ok');
+    elements.connectionStatus.title = `Clé ${maskApiKey(apiKey)} · ${connection.count} modèles accessibles.`;
+  } else if (connection?.status === 'invalid') {
+    setConnectionStatus('Clé invalide', 'error');
+    elements.connectionStatus.title = `Clé ${maskApiKey(apiKey)} refusée par Mistral (HTTP ${connection.httpStatus ?? '?'}). Vérifiez-la dans les Options.`;
+  } else {
+    setConnectionStatus('Vérification impossible', 'off');
+    elements.connectionStatus.title = connection?.error || 'Réseau indisponible : la clé n’a pas pu être vérifiée.';
+  }
+  return hasKey;
 }
 
 async function submitApiKey(event) {
@@ -1255,6 +1298,41 @@ function appendMessage(role, content, isStreaming = false) {
 
 function appendMessageChunk(chunk) {
   appendMessage('assistant', chunk, true);
+}
+
+// ============================================
+// Plan numéroté de l'agent : checklist qui se coche étape par étape
+// ============================================
+
+let agentPlanSteps = [];
+
+function renderAgentPlan(items) {
+  const message = lastMessageOf('assistant');
+  const textDiv = message?.querySelector?.('.message-text');
+  if (!textDiv || !Array.isArray(items) || items.length === 0) return;
+  agentPlanSteps = [];
+  const plan = document.createElement('div');
+  plan.className = 'agent-plan';
+  const title = document.createElement('div');
+  title.className = 'agent-plan-title';
+  title.textContent = 'Plan';
+  plan.appendChild(title);
+  const list = document.createElement('ol');
+  list.className = 'agent-plan-list';
+  for (const item of items) {
+    const li = document.createElement('li');
+    li.className = 'agent-plan-step';
+    li.textContent = String(item);
+    list.appendChild(li);
+    agentPlanSteps.push(li);
+  }
+  plan.appendChild(list);
+  textDiv.appendChild(plan);
+}
+
+function tickAgentPlanStep(index) {
+  const li = agentPlanSteps[index - 1];
+  if (li) li.classList.add('done');
 }
 
 function formatMessageContent(content) {

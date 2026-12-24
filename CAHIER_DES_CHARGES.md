@@ -47,6 +47,17 @@
 - **Curseur** : pendant les clics, afficher un curseur orange `#FA500F` de 48 px minimum.
 - **Bordure de travail** : afficher une bordure orange de 4 px sur l'onglet traité pendant toute la tâche, la déplacer lors d'un changement d'onglet et la réinstaller après une navigation. La retirer dans tous les cas à la fin, sur erreur, arrêt ou déconnexion.
 
+### 0.3 Additif validé — connexion validée, plan numéroté, ouverture automatique et groupes d'onglets
+
+- **Indicateur de connexion validé** : l'en-tête du panneau affiche l'état réel de la connexion, vérifié auprès de Mistral (`GET /v1/models`) : « Connecté · N modèles », « Clé invalide », « Non configuré », « Vérification impossible », avec infobulle (clé masquée `•••• 1234`). Options : bouton « Tester la connexion » et lien direct vers console.mistral.ai/api-keys. Rafraîchi à l'ouverture, après enregistrement d'une clé, à la fermeture des Options, au changement de clé et après chaque réponse.
+- **Veille OAuth** : pas d'OAuth public Mistral pour apps tierces à ce jour (déc. 2026) ; la clé API reste le seul moyen d'authentification. Feature request upstream mistralai/mistral-vibe#1806 suivie pour basculer vers une connexion par compte le jour où elle aboutit.
+- **Plan numéroté** : pour toute tâche multi-actions, le modèle annonce un plan numéroté (une étape par appel d'outil, dans l'ordre) ; le panneau l'affiche en checklist qui se coche après chaque action terminée (messages `PLAN` / `PLAN_STEP`).
+- **Actions séquentielles** : toute action modifiant le navigateur est exécutée une par une, dans l'ordre, en attendant le résultat de chacune — jamais en parallèle, même entre onglets. Seule la lecture de pages peut être parallélisée. Règle inscrite dans le prompt système et verrouillée par un test d'ordre d'exécution.
+- **Ouverture automatique multi-sources** : si la demande implique plusieurs sources à consulter ou comparer, l'agent ouvre lui-même les onglets (`research_sources` / `open_tab`) sans confirmation préalable (action passive de lecture).
+- **Groupe d'onglets** : les onglets ouverts par l'agent (≥ 2) sont regroupés dans un groupe nommé « Vibe : <tâche> » (permission `tabGroups`), pour les distinguer des onglets personnels.
+
+---
+
 ---
 
 ## 1. Contexte et objectif

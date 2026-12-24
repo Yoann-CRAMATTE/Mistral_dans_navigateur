@@ -253,3 +253,42 @@ describe('Service worker - moteur local', () => {
     assert.doesNotMatch(sent[2].text, /Compare les pneus/);
   });
 });
+
+describe('Service worker - CHECK_CONNECTION', () => {
+  it('répond ok avec le nombre de modèles quand la clé est valide', async () => {
+    current.stores.local.apiKey = 'cle-test';
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({ data: [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }] }),
+    });
+    try {
+      const response = await dispatch({ type: 'CHECK_CONNECTION' });
+      assert.strictEqual(response.status, 'ok');
+      assert.strictEqual(response.count, 3);
+      assert.deepStrictEqual(response.models, ['m1', 'm2', 'm3']);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('répond missing quand aucune clé n’est configurée', async () => {
+    const response = await dispatch({ type: 'CHECK_CONNECTION' });
+    assert.strictEqual(response.status, 'missing');
+  });
+
+  it('accepte une clé fournie explicitement (formulaire Options)', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+      assert.strictEqual(options.headers.Authorization, 'Bearer cle-formulaire');
+      return { ok: false, status: 401 };
+    };
+    try {
+      const response = await dispatch({ type: 'CHECK_CONNECTION', apiKey: 'cle-formulaire' });
+      assert.strictEqual(response.status, 'invalid');
+      assert.strictEqual(response.httpStatus, 401);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});

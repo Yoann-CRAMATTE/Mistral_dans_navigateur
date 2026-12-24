@@ -23,7 +23,7 @@ function createStorageArea(store) {
 export function installBrowserMock(initialTabs = [], { pageTextByUrl = {}, consentByUrl = {}, persistentConsent = false } = {}) {
   const tabs = initialTabs.map((tab) => ({ ...tab }));
   const stores = { local: {}, session: {} };
-  const calls = { create: [], update: [], cdp: [], scripting: [], events: [] };
+  const calls = { create: [], update: [], cdp: [], scripting: [], events: [], tabGroups: [] };
   const consentReads = new Map();
   const popupReads = new Map();
   const clearConsent = (tab) => {
@@ -150,6 +150,16 @@ export function installBrowserMock(initialTabs = [], { pageTextByUrl = {}, conse
           clearConsent(tabs.find((tab) => tab.id === Number(target.tabId)));
         }
         return {};
+      },
+    },
+    tabGroups: {
+      async group(options) {
+        calls.tabGroups.push({ method: 'group', ...options });
+        return 77;
+      },
+      async update(groupId, options) {
+        calls.tabGroups.push({ method: 'update', groupId, ...options });
+        return { id: groupId, ...options };
       },
     },
   };

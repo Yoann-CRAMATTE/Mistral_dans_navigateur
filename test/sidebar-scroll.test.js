@@ -19,7 +19,25 @@ function createElement(id) {
     clientHeight: 200,
     options: [],
     handlers,
-    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    classList: {
+      add(...cls) {
+        const current = (element.className || '').split(/\s+/).filter(Boolean);
+        element.className = [...new Set([...current, ...cls])].join(' ');
+      },
+      remove(...cls) {
+        element.className = (element.className || '').split(/\s+/).filter((c) => c && !cls.includes(c)).join(' ');
+      },
+      toggle(cls, force) {
+        const has = (element.className || '').split(/\s+/).includes(cls);
+        const next = force === undefined ? !has : Boolean(force);
+        if (next && !has) this.add(cls);
+        if (!next && has) this.remove(cls);
+        return next;
+      },
+      contains(cls) {
+        return (element.className || '').split(/\s+/).includes(cls);
+      },
+    },
     addEventListener(type, handler) {
       (handlers[type] ||= []).push(handler);
     },
@@ -777,5 +795,144 @@ describe('Sidebar - menus mode et modèle', () => {
     assert.match(html, /id="modelBtn"/);
     assert.match(html, /id="modeSelect"[^>]*hidden/, 'select mode conservé mais masqué');
     assert.match(html, /id="modelSelect"[^>]*hidden/, 'select modèle conservé mais masqué');
+  });
+});
+
+describe('Sidebar - indicateur de connexion validé', () => {
+  function installStatusDom(getElement) {
+    const status = getElement('connectionStatus');
+    const dot = createElement('dot');
+    dot.className = 'status-dot';
+    const label = createElement('label');
+    label.className = 'status-text';
+    status.querySelector = (selector) => (
+      selector === '.status-dot' ? dot : selector === '.status-text' ? label : null
+    );
+    return { status, dot, label };
+  }
+
+  function mockConnectionResponse(context, handler) {
+    vm.runInContext(`
+      chrome.runtime.sendMessage = async (message) => {
+        if (message.type === 'GET_SETTINGS') return { settings: { apiKey: 'cle-test-1234' } };
+        if (message.type === 'CHECK_CONNECTION') return (${handler})(message);
+        return {};
+      };
+    `, context);
+  }
+
+  it('affiche « Connecté · N modèles » avec infobulle quand la clé est valide', async () => {
+    const { context, getElement } = loadSidebar();
+    const { status, dot, label } = installStatusDom(getElement);
+    mockConnectionResponse(context, '() => ({ status: "ok", count: 24, models: [] })');
+
+    await context.updateConnectionStatus();
+
+    assert.strictEqual(label.textContent, 'Connecté · 24 modèles');
+    assert.strictEqual(dot.classList.contains('disconnected'), false);
+    assert.strictEqual(dot.classList.contains('error'), false);
+    assert.match(status.title, /•••• 1234/, 'infobulle avec la clé masquée');
+  });
+
+  it('affiche « Clé invalide » en rouge quand Mistral refuse la clé', async () => {
+    const { context, getElement } = loadSidebar();
+    const { dot, label } = installStatusDom(getElement);
+    mockConnectionResponse(context, '() => ({ status: "invalid", httpStatus: 401 })');
+
+    await context.updateConnectionStatus();
+
+    assert.strictEqual(label.textContent, 'Clé invalide');
+    assert.strictEqual(dot.classList.contains('error'), true);
+  });
+
+  it('affiche « Non configuré » sans clé, avec le formulaire de saisie visible', async () => {
+    const { context, getElement } = loadSidebar();
+    const { dot, label } = installStatusDom(getElement);
+    vm.runInContext(`
+      chrome.runtime.sendMessage = async (message) => {
+        if (message.type === 'GET_SETTINGS') return { settings: {} };
+        return {};
+      };
+    `, context);
+
+    await context.updateConnectionStatus();
+
+    assert.strictEqual(label.textContent, 'Non configuré');
+    assert.strictEqual(dot.classList.contains('disconnected'), true);
+    assert.strictEqual(getElement('apiKeySetup').hidden, false);
+    assert.strictEqual(getElement('inputContainer').hidden, true);
+  });
+
+  it('affiche « Vérification impossible » sans bloquer sur une erreur réseau', async () => {
+    const { context, getElement } = loadSidebar();
+    const { label } = installStatusDom(getElement);
+    mockConnectionResponse(context, '() => ({ status: "error", error: "réseau coupé" })');
+
+    await context.updateConnectionStatus();
+
+    assert.strictEqual(label.textContent, 'Vérification impossible');
+    assert.strictEqual(getElement('inputContainer').hidden, false, 'la saisie reste utilisable');
+  });
+});
+
+describe('Sidebar - plan numéroté de l’agent', () => {
+  function fakeAssistantMessage(getElement) {
+    const chat = getElement('chatMessages');
+    const msg = createElement('msg');
+    msg.className = 'message assistant';
+    const textDiv = createElement('text');
+    textDiv.className = 'message-text';
+    msg.querySelector = (selector) => (selector === '.message-text' ? textDiv : null);
+    chat.querySelectorAll = (selector) => (selector === '.message.assistant' ? [msg] : []);
+    return { msg, textDiv };
+  }
+
+  function planSteps(textDiv) {
+    const plan = textDiv.children.find((c) => String(c.className).includes('agent-plan'));
+    const list = plan && plan.children.find((c) => String(c.className).includes('agent-plan-list'));
+    return list ? list.children : [];
+  }
+
+  it('affiche le plan en checklist dans la bulle en attente', () => {
+    const { context, getElement } = loadSidebar();
+    const { textDiv } = fakeAssistantMessage(getElement);
+
+    context.handleChatMessage({ type: 'PLAN', items: ['Ouvrir le site A', 'Lire le texte'] });
+
+    const steps = planSteps(textDiv);
+    assert.strictEqual(steps.length, 2, 'deux étapes affichées');
+    assert.strictEqual(steps[0].textContent, 'Ouvrir le site A');
+    assert.strictEqual(steps[1].textContent, 'Lire le texte');
+    assert.strictEqual(steps[0].classList.contains('done'), false, 'aucune étape cochée au départ');
+  });
+
+  it('coche les étapes au fur et à mesure des PLAN_STEP', () => {
+    const { context, getElement } = loadSidebar();
+    const { textDiv } = fakeAssistantMessage(getElement);
+    context.handleChatMessage({ type: 'PLAN', items: ['Étape A', 'Étape B', 'Étape C'] });
+    const steps = planSteps(textDiv);
+
+    context.handleChatMessage({ type: 'PLAN_STEP', index: 1 });
+    assert.strictEqual(steps[0].classList.contains('done'), true);
+    assert.strictEqual(steps[1].classList.contains('done'), false);
+
+    context.handleChatMessage({ type: 'PLAN_STEP', index: 3 });
+    assert.strictEqual(steps[2].classList.contains('done'), true);
+    assert.strictEqual(steps[1].classList.contains('done'), false);
+  });
+
+  it('ignore PLAN_STEP hors limites et PLAN sans bulle sans planter', () => {
+    const { context, getElement } = loadSidebar();
+    // Aucun message assistant : ne doit pas lever d’erreur
+    context.handleChatMessage({ type: 'PLAN', items: ['A', 'B'] });
+    context.handleChatMessage({ type: 'PLAN_STEP', index: 99 });
+
+    const { textDiv } = fakeAssistantMessage(getElement);
+    context.handleChatMessage({ type: 'PLAN', items: ['A', 'B'] });
+    context.handleChatMessage({ type: 'PLAN_STEP', index: 99 });
+
+    const steps = planSteps(textDiv);
+    assert.strictEqual(steps.length, 2);
+    assert.strictEqual(steps[0].classList.contains('done'), false, 'index hors limites ignoré');
   });
 });

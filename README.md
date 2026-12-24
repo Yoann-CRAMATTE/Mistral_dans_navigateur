@@ -86,6 +86,10 @@ Pour reconstruire le ZIP soi-même : `npm run package` (génère `dist/vibe-brow
 
 > ⚠️ **Important** : La clé API est **secrète**. Ne la partagez jamais. Elle est stockée localement dans votre navigateur.
 
+**Indicateur de connexion** : l'en-tête du panneau affiche l'état réel de la connexion, validé auprès de Mistral (`GET /v1/models`) : « Connecté · N modèles », « Clé invalide », « Non configuré » ou « Vérification impossible », avec infobulle (clé masquée `•••• 1234`). La page Options propose un bouton « Tester la connexion » et un lien direct vers [console.mistral.ai/api-keys](https://console.mistral.ai/api-keys/).
+
+> ℹ️ **Veille OAuth** : Mistral n'offre pas encore d'OAuth public pour les applications tierces (« se connecter avec son compte Mistral ») — la clé API reste le seul moyen d'authentification (déc. 2026). La feature request [mistralai/mistral-vibe#1806](https://github.com/mistralai/mistral-vibe/issues/1806) suit le sujet ; le jour où Mistral ouvre l'OAuth, l'extension pourra basculer de la clé vers une connexion par compte.
+
 ### Plans disponibles
 
 | Plan | Description | Limites |
@@ -167,6 +171,10 @@ Les workflows à haut risque (commande, paiement, suppression, envoi) demandent 
 L'assistant peut travailler sur **5 onglets maximum par tâche** : il liste les onglets avec `list_tabs` puis cible chacun avec le paramètre `tabId`. Il peut aussi utiliser `open_tab` pour ouvrir une adresse dans un nouvel onglet et `search_web` pour lancer une recherche Bing, Google ou DuckDuckGo, **sans lire l'onglet source**. Pour `navigate`, c'est l'URL de destination qui est évaluée : on peut donc quitter GitHub ou une banque pour aller sur Bing sans lire la page d'origine. Si la demande impose **un nouvel onglet pour chaque site**, même un appel `navigate` du modèle est converti en ouverture de nouvel onglet ; une interdiction explicite de nouvel onglet reste respectée.
 
 L'outil `research_sources` accepte une requête `{{query}}` et **1 à 5 URLs HTTP(S)**. Il ouvre les sources séquentiellement, traite leurs cookies et leurs pop-ups avant chaque lecture, laisse les onglets ouverts et retourne leurs textes au modèle pour produire un tableau comparatif. Chaque source reste soumise aux règles d'accès et au screening S13.
+
+**Ouverture automatique et organisation** : si une demande implique de consulter ou comparer plusieurs sources, l'assistant ouvre lui-même les onglets nécessaires (`research_sources` / `open_tab`), sans confirmation préalable — ouvrir des onglets pour lire est une action passive. Les onglets ouverts par l'agent sont **regroupés dans un groupe d'onglets nommé** « Vibe : … » (permission `tabGroups`) pour les distinguer des onglets personnels.
+
+**Plan numéroté et actions séquentielles** : pour toute tâche multi-étapes, le modèle annonce un **plan numéroté** affiché en checklist dans la bulle, qui se coche étape par étape (une étape = un appel d'outil). Les actions modifiant le navigateur sont **toujours exécutées une par une, dans l'ordre, en attendant le résultat de chacune** — jamais en parallèle, même entre onglets ; seule la lecture de plusieurs pages peut être parallélisée. Cette séquentialité est verrouillée par un test.
 
 Le moteur local expose également `open_tab` et `list_tabs` via son serveur MCP. Au premier message d'une session ou lors d'un changement de conversation, les 10 derniers échanges et les documents sont transmis comme contexte, avec un étiquetage qui les distingue de la nouvelle instruction. Les messages suivants utilisent la session Vibe existante sans dupliquer l'historique.
 

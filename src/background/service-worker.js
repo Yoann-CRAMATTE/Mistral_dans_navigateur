@@ -16,6 +16,7 @@ import {
   matchWorkflowShortcut,
 } from '../shared/workflows.js';
 import { isHighRiskAction, classifyActionTarget } from '../shared/action-policy.js';
+import { checkConnection } from '../shared/connection.js';
 import { getAdminPolicies } from '../shared/admin-policies.js';
 import { SENSITIVE_SITES } from '../shared/sensitive-sites.js';
 import {
@@ -88,25 +89,11 @@ async function getSettings() {
 }
 
 /**
- * Vérifie si l'API key est valide
+ * Vérifie si l'API key est valide (délègue à checkConnection, qui détaille le statut)
  */
 async function validateApiKey(apiKey) {
-  if (!apiKey) return false;
-  
-  try {
-    const response = await fetch(`${MISTRAL_API_URL}/models`, {
-      method: 'GET',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json'
-      }
-    });
-    
-    return response.ok;
-  } catch (e) {
-    console.error('Error validating API key:', e);
-    return false;
-  }
+  const result = await checkConnection(apiKey);
+  return result.status === 'ok';
 }
 
 // ============================================
@@ -1207,6 +1194,15 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
           const isValidKey = await validateApiKey(request.apiKey);
           sendResponse({ success: true, valid: isValidKey });
           break;
+
+        case 'CHECK_CONNECTION': {
+          // Clé fournie explicitement (formulaire Options) ou clé enregistrée
+          const key = typeof request.apiKey === 'string'
+            ? request.apiKey
+            : (await getSettings()).apiKey;
+          sendResponse(await checkConnection(key));
+          break;
+        }
           
         // F8: Mémoire
         case 'SAVE_PROFILE':
@@ -1530,6 +1526,9 @@ chrome.runtime.onConnect.addListener((port) => {
               requestPermission: requestUserPermission,
               // F11 : enregistrement des actions rejouables pendant un workflow
               onRecord: (step) => { if (recordingDraft && step) recordingDraft.steps.push(step); },
+              // Plan numéroté : transmis au panneau pour la checklist
+              onPlan: (items) => postAgentMessage(port, generation, { type: 'PLAN', items }),
+              onPlanStep: (index) => postAgentMessage(port, generation, { type: 'PLAN_STEP', index }),
             })
               .then((final) => postAgentMessage(port, generation, { type: 'COMPLETE', response: final }))
               .catch((e) => postAgentMessage(port, generation, { type: 'ERROR', error: e.message }))
