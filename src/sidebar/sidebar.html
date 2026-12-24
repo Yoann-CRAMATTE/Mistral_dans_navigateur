@@ -119,11 +119,13 @@
               <button class="btn-tool" id="addDocBtn" title="Ajouter un document de contexte" aria-label="Ajouter un document de contexte">+</button>
               <input type="file" id="docInput" accept=".txt,.md,.csv,.json,.html" multiple hidden>
               <button class="btn-tool" id="recordBtn" title="Enregistrer un workflow" aria-label="Enregistrer un workflow">●</button>
-              <select class="tool-select" id="modeSelect" title="Mode">
+              <button class="btn-tool mode-btn" id="modeBtn" title="Mode : Automatique" aria-label="Mode d’interaction" aria-haspopup="listbox" aria-expanded="false"></button>
+              <button class="model-btn" id="modelBtn" title="Modèle : Mistral Medium" aria-label="Modèle : Mistral Medium" aria-haspopup="listbox" aria-expanded="false"></button>
+              <select class="tool-select" id="modeSelect" title="Mode" hidden>
                 <option value="auto">Automatique</option>
                 <option value="question">Question</option>
               </select>
-              <select class="tool-select" id="modelSelect" title="Modèle">
+              <select class="tool-select" id="modelSelect" title="Modèle" hidden>
                 <option value="mistral-medium-latest">Mistral Medium</option>
                 <option value="mistral-small-latest">Mistral Small</option>
                 <option value="mistral-large-latest">Mistral Large</option>
@@ -166,6 +168,7 @@
     </div>
   </div>
 
+  <script src="sound.js"></script>
   <script src="sidebar.js"></script>
 </body>
 </html>

@@ -193,6 +193,8 @@ const elements = {
   docInput: document.getElementById('docInput'),
   modeSelect: document.getElementById('modeSelect'),
   modelSelect: document.getElementById('modelSelect'),
+  modeBtn: document.getElementById('modeBtn'),
+  modelBtn: document.getElementById('modelBtn'),
   loadingIndicator: document.getElementById('loadingIndicator'),
   stopButton: document.getElementById('stopAgentBtn'),
   connectionStatus: document.getElementById('connectionStatus'),
@@ -234,17 +236,29 @@ function formatResponseDuration(milliseconds) {
   return `${Math.floor(tenths / 10)},${tenths % 10} s`;
 }
 
+// Ligne de métadonnées sous la bulle : heure, temps de réponse et actions sur une seule ligne
+function metaRow(messageElement) {
+  const content = messageElement.querySelector('.message-content');
+  if (!content) return null;
+  const existing = content.querySelector?.('.message-meta');
+  if (existing) return existing;
+  const row = document.createElement('div');
+  row.className = 'message-meta';
+  content.appendChild(row);
+  return row;
+}
+
 function startResponseTimer(messageElement) {
   if (!messageElement) return null;
   stopResponseTimer();
-  const content = messageElement.querySelector('.message-content');
-  if (!content) return null;
+  const row = metaRow(messageElement);
+  if (!row) return null;
 
   const element = document.createElement('span');
   element.className = 'response-timer running';
   element.setAttribute('role', 'timer');
   element.setAttribute('aria-live', 'off');
-  content.appendChild(element);
+  row.appendChild(element);
 
   const timer = { element, startedAt: Date.now(), intervalId: null };
   responseTimer = timer;
@@ -263,10 +277,10 @@ function stopResponseTimer() {
   responseTimer = null;
   clearInterval(timer.intervalId);
   const elapsed = Math.max(0, Date.now() - timer.startedAt);
-  const duration = formatResponseDuration(elapsed);
-  timer.element.className = 'response-timer complete';
-  timer.element.textContent = `Temps total : ${duration}`;
-  timer.element.setAttribute('aria-label', `Temps total : ${duration}`);
+  // Le total persistant est supprimé : le chat indique l'état, seul « En cours » reste pendant la génération.
+  timer.element.hidden = true;
+  timer.element.textContent = '';
+  timer.element.removeAttribute('aria-label');
   return elapsed;
 }
 
@@ -402,6 +416,289 @@ function hidePixelCat() {
 }
 
 // ============================================
+// Chat de la zone de saisie : chat blanc officiel Mistral
+// (GIF animé éveillé au focus / à la frappe, image fixe avec des Z sinon)
+// ============================================
+
+const INPUT_CAT_GIF = 'assets/cat-sitting-white.gif';
+const INPUT_CAT_STILL = 'assets/cat-sitting-white-still.png';
+const INPUT_CAT_ZS_SVG = `
+  <svg class="input-cat-zs-svg" viewBox="0 0 14 9" width="28" height="18" shape-rendering="crispEdges" aria-hidden="true">
+    <g fill="currentColor">
+      <rect x="0" y="0" width="5" height="1"/>
+      <rect x="4" y="1" width="1" height="1"/>
+      <rect x="3" y="2" width="1" height="1"/>
+      <rect x="2" y="3" width="1" height="1"/>
+      <rect x="1" y="4" width="1" height="1"/>
+      <rect x="0" y="5" width="5" height="1"/>
+      <rect x="8" y="2" width="4" height="1"/>
+      <rect x="11" y="3" width="1" height="1"/>
+      <rect x="10" y="4" width="1" height="1"/>
+      <rect x="9" y="5" width="1" height="1"/>
+      <rect x="8" y="6" width="4" height="1"/>
+    </g>
+  </svg>`;
+
+let inputCat = null;
+let inputCatGif = null;
+let inputCatStill = null;
+let inputCatZs = null;
+let inputCatState = 'asleep';
+let inputCatGifNonce = 0;
+
+function ensureInputCat() {
+  if (inputCat) return inputCat;
+  const container = elements.inputContainer;
+  if (!container) return null;
+  // Posé sur le coin haut-droit de l'encadré de saisie (input-wrapper).
+  const host = container.querySelector?.('.input-wrapper') ?? container;
+  inputCat = document.createElement('div');
+  inputCat.className = 'input-cat asleep';
+  inputCat.setAttribute('aria-hidden', 'true');
+
+  inputCatStill = document.createElement('img');
+  inputCatStill.className = 'input-cat-img input-cat-still';
+  inputCatStill.src = INPUT_CAT_STILL;
+  inputCatStill.alt = '';
+  inputCatStill.hidden = false;
+
+  inputCatGif = document.createElement('img');
+  inputCatGif.className = 'input-cat-img input-cat-gif';
+  inputCatGif.src = INPUT_CAT_GIF;
+  inputCatGif.alt = '';
+  inputCatGif.hidden = true;
+
+  inputCatZs = document.createElement('span');
+  inputCatZs.className = 'input-cat-zs';
+  inputCatZs.innerHTML = INPUT_CAT_ZS_SVG;
+  inputCatZs.hidden = false;
+
+  inputCat.appendChild(inputCatStill);
+  inputCat.appendChild(inputCatGif);
+  inputCat.appendChild(inputCatZs);
+  host.appendChild(inputCat);
+  inputCatState = 'asleep';
+  return inputCat;
+}
+
+// Éveillé au focus / à la frappe dans la zone de saisie, endormi sinon.
+function setInputCatAwake(awake) {
+  const cat = ensureInputCat();
+  if (!cat) return;
+  const next = awake ? 'awake' : 'asleep';
+  if (inputCatState === next) return;
+  inputCatState = next;
+  cat.className = `input-cat ${next}`;
+  if (awake) {
+    // Réassigner le src relance l'animation du GIF.
+    inputCatGifNonce += 1;
+    inputCatGif.src = `${INPUT_CAT_GIF}?w=${inputCatGifNonce}`;
+    inputCatGif.hidden = false;
+    inputCatStill.hidden = true;
+    inputCatZs.hidden = true;
+  } else {
+    inputCatGif.hidden = true;
+    inputCatStill.hidden = false;
+    inputCatZs.hidden = false;
+  }
+}
+
+// ============================================
+// Menus mode / modèle : boutons icônes + menus larges.
+// Les <select> masqués restent la source de vérité pour l'envoi.
+// ============================================
+
+const MODE_OPTIONS = [
+  {
+    value: 'auto',
+    label: 'Automatique',
+    title: 'Mode : Automatique',
+    icon: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M9 1 3 9h4l-1 6 6-8H8l1-6z" fill="currentColor"/></svg>',
+    desc: 'L’assistant lit ou agit sur la page selon votre demande, avec confirmation pour les actions engageantes.',
+  },
+  {
+    value: 'question',
+    label: 'Question',
+    title: 'Mode : Question',
+    icon: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 3h12v8H8l-4 3v-3H2V3z" fill="currentColor"/></svg>',
+    desc: 'Réponse uniquement, sans aucune action sur la page.',
+  },
+];
+
+const MODEL_OPTIONS = [
+  { value: 'mistral-medium-latest', label: 'Mistral Medium', icon: 'assets/icon-model-medium.svg', desc: 'Le meilleur équilibre qualité / vitesse / coût. Choix par défaut.' },
+  { value: 'mistral-small-latest', label: 'Mistral Small', icon: 'assets/icon-model-small.svg', desc: 'Rapide et économique, pour les questions simples.' },
+  { value: 'mistral-large-latest', label: 'Mistral Large', icon: 'assets/icon-model-large.svg', desc: 'Le plus capable, pour les tâches complexes.' },
+];
+
+let toolMenusBuilt = false;
+let modeMenu = null;
+let modelMenu = null;
+let modelBtnIcon = null;
+let modelBtnLabel = null;
+
+function buildToolMenu(kind, title, options, onSelect) {
+  const menu = document.createElement('div');
+  menu.className = `tool-menu tool-menu-${kind}`;
+  menu.hidden = true;
+  menu.setAttribute('role', 'listbox');
+
+  const heading = document.createElement('div');
+  heading.className = 'tool-menu-title';
+  heading.textContent = title;
+  menu.appendChild(heading);
+
+  for (const opt of options) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'tool-menu-item';
+    item.value = opt.value;
+    item.setAttribute('role', 'option');
+
+    const icon = document.createElement('span');
+    icon.className = 'tool-menu-icon';
+    if (opt.icon.startsWith('<')) {
+      icon.innerHTML = opt.icon;
+    } else {
+      const img = document.createElement('img');
+      img.src = opt.icon;
+      img.alt = '';
+      icon.appendChild(img);
+    }
+
+    const text = document.createElement('span');
+    text.className = 'tool-menu-text';
+    const name = document.createElement('span');
+    name.className = 'tool-menu-name';
+    name.textContent = opt.label;
+    const desc = document.createElement('span');
+    desc.className = 'tool-menu-desc';
+    desc.textContent = opt.desc;
+    text.appendChild(name);
+    text.appendChild(desc);
+
+    const check = document.createElement('span');
+    check.className = 'tool-menu-check';
+    check.textContent = '✓';
+    check.hidden = true;
+
+    item.appendChild(icon);
+    item.appendChild(text);
+    item.appendChild(check);
+    item.addEventListener('click', () => onSelect(opt.value));
+    menu.appendChild(item);
+  }
+  return menu;
+}
+
+function updateMenuChecks(menu, value) {
+  if (!menu) return;
+  for (const item of Array.from(menu.children)) {
+    const check = Array.from(item.children || []).find((c) => String(c.className).includes('tool-menu-check'));
+    if (check) check.hidden = item.value !== value;
+  }
+}
+
+function currentMode() {
+  return MODE_OPTIONS.some((o) => o.value === elements.modeSelect.value) ? elements.modeSelect.value : 'auto';
+}
+
+function currentModel() {
+  return MODEL_OPTIONS.some((o) => o.value === elements.modelSelect.value) ? elements.modelSelect.value : MODEL_OPTIONS[0].value;
+}
+
+function syncModeButton() {
+  const btn = elements.modeBtn;
+  if (!btn) return;
+  const opt = MODE_OPTIONS.find((o) => o.value === currentMode());
+  btn.innerHTML = opt.icon;
+  btn.title = opt.title;
+  btn.setAttribute('aria-label', opt.title);
+  updateMenuChecks(modeMenu, opt.value);
+}
+
+function syncModelButton() {
+  const btn = elements.modelBtn;
+  if (!btn) return;
+  if (!modelBtnIcon || !modelBtnLabel) {
+    modelBtnIcon = document.createElement('img');
+    modelBtnIcon.className = 'model-btn-icon';
+    modelBtnIcon.alt = '';
+    modelBtnLabel = document.createElement('span');
+    modelBtnLabel.className = 'model-btn-label';
+    btn.appendChild(modelBtnIcon);
+    btn.appendChild(modelBtnLabel);
+  }
+  const opt = MODEL_OPTIONS.find((o) => o.value === currentModel());
+  modelBtnIcon.src = opt.icon;
+  modelBtnLabel.textContent = opt.label;
+  btn.title = `Modèle : ${opt.label}`;
+  btn.setAttribute('aria-label', `Modèle : ${opt.label}`);
+  updateMenuChecks(modelMenu, opt.value);
+}
+
+function selectMode(value) {
+  elements.modeSelect.value = value;
+  elements.modeSelect.dispatchEvent(new Event('change'));
+  closeToolMenus();
+}
+
+function selectModel(value) {
+  elements.modelSelect.value = value;
+  elements.modelSelect.dispatchEvent(new Event('change'));
+  closeToolMenus();
+}
+
+function closeToolMenus() {
+  if (modeMenu) modeMenu.hidden = true;
+  if (modelMenu) modelMenu.hidden = true;
+  elements.modeBtn?.setAttribute('aria-expanded', 'false');
+  elements.modelBtn?.setAttribute('aria-expanded', 'false');
+}
+
+function toggleToolMenu(kind) {
+  const menu = kind === 'mode' ? modeMenu : modelMenu;
+  if (!menu) return;
+  const willOpen = menu.hidden;
+  closeToolMenus();
+  if (willOpen) {
+    menu.hidden = false;
+    const btn = kind === 'mode' ? elements.modeBtn : elements.modelBtn;
+    btn?.setAttribute('aria-expanded', 'true');
+  }
+}
+
+function setupToolMenus() {
+  if (toolMenusBuilt) return;
+  toolMenusBuilt = true;
+  const container = elements.inputContainer;
+  if (!container) return;
+  const host = container.querySelector?.('.input-wrapper') ?? container;
+
+  modeMenu = buildToolMenu('mode', 'Mode d’interaction', MODE_OPTIONS, selectMode);
+  modelMenu = buildToolMenu('model', 'Modèle Mistral', MODEL_OPTIONS, selectModel);
+  host.appendChild(modeMenu);
+  host.appendChild(modelMenu);
+
+  elements.modeBtn?.addEventListener('click', () => toggleToolMenu('mode'));
+  elements.modelBtn?.addEventListener('click', () => toggleToolMenu('model'));
+
+  // Fermer au clic extérieur ou sur Échap.
+  document.addEventListener('click', (event) => {
+    const target = event.target;
+    if (!target || typeof target.closest !== 'function') return;
+    if (target.closest('.tool-menu') || target.closest('#modeBtn') || target.closest('#modelBtn')) return;
+    closeToolMenus();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeToolMenus();
+  });
+
+  syncModeButton();
+  syncModelButton();
+}
+
+// ============================================
 // Initialisation
 // ============================================
 
@@ -488,6 +785,7 @@ function handleChatMessage(message) {
         content: responseContent
       });
       addReplyActions(assistant);
+      if (message.response !== 'Arrêté.') globalThis.VibeSound?.playComplete?.();
       saveCurrentConversation();
       setConnectionStatus('Connecté', 'ok');
       break;
@@ -763,7 +1061,9 @@ function addMessageActions(messageElement, buttons) {
     btn.addEventListener('click', onClick);
     actions.appendChild(btn);
   }
-  messageElement.querySelector('.message-content').appendChild(actions);
+  const row = metaRow(messageElement);
+  if (!row) return;
+  row.appendChild(actions);
 }
 
 // Sous une question : copier, et reformuler (remet la question dans la zone de saisie ;
@@ -929,7 +1229,10 @@ function appendMessage(role, content, isStreaming = false) {
       hour: '2-digit', 
       minute: '2-digit' 
     });
-    contentDiv.appendChild(timeSpan);
+    const metaDiv = document.createElement('div');
+    metaDiv.className = 'message-meta';
+    metaDiv.appendChild(timeSpan);
+    contentDiv.appendChild(metaDiv);
     
     messageElement.appendChild(contentDiv);
     elements.chatMessages.appendChild(messageElement);
@@ -1066,6 +1369,9 @@ async function sendMessage() {
   if (!message || isWaitingForResponse) {
     return;
   }
+
+  // Débloque l'audio au premier geste utilisateur (politique des navigateurs)
+  globalThis.VibeSound?.unlock?.();
 
   // F11 : raccourci « /nom » = exécuter un workflow approuvé
   if (message.startsWith('/')) {
@@ -1232,11 +1538,19 @@ function setupEventListeners() {
 
   // Mode et modèle : mémorisés, pris en compte à l'envoi suivant
   chrome.storage.local.get(['chatMode', 'model']).then(({ chatMode, model }) => {
-    if (chatMode) elements.modeSelect.value = chatMode;
-    if (model && [...elements.modelSelect.options].some(o => o.value === model)) elements.modelSelect.value = model;
+    if (chatMode && MODE_OPTIONS.some((o) => o.value === chatMode)) elements.modeSelect.value = chatMode;
+    if (model && MODEL_OPTIONS.some((o) => o.value === model)) elements.modelSelect.value = model;
+    syncModeButton();
+    syncModelButton();
   });
-  elements.modeSelect.addEventListener('change', () => chrome.storage.local.set({ chatMode: elements.modeSelect.value }));
-  elements.modelSelect.addEventListener('change', () => chrome.storage.local.set({ model: elements.modelSelect.value }));
+  elements.modeSelect.addEventListener('change', () => {
+    chrome.storage.local.set({ chatMode: elements.modeSelect.value });
+    syncModeButton();
+  });
+  elements.modelSelect.addEventListener('change', () => {
+    chrome.storage.local.set({ model: elements.modelSelect.value });
+    syncModelButton();
+  });
 
   // Documents de contexte : ajoutés en texte, joints à chaque message
   elements.addDocBtn.addEventListener('click', () => elements.docInput.click());
@@ -1262,6 +1576,12 @@ function setupEventListeners() {
 
   // Resize de l'input
   elements.messageInput.addEventListener('input', resizeInput);
+  // Chat de la zone de saisie : éveillé au focus et à la frappe, endormi sinon
+  ensureInputCat();
+  setupToolMenus();
+  elements.messageInput.addEventListener('focus', () => setInputCatAwake(true));
+  elements.messageInput.addEventListener('blur', () => setInputCatAwake(false));
+  elements.messageInput.addEventListener('input', () => setInputCatAwake(true));
   elements.messageInput.addEventListener('paste', resizeInput);
   
   // Utiliser la page comme contexte
