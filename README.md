@@ -1,6 +1,6 @@
 # Vibe Browser - Extension Chrome/Edge avec assistant Mistral
 
-> **Statut** : V2.0 avec additifs « navigation et permissions », « cookies, pop-ups et recherches multi-sources » et « indicateurs visuels » implémentés, ainsi que les additifs « questions utilisateur (ask_user) » et « groupes d'onglets colorés par conversation » — 416 tests automatisés verts ; recette manuelle Chrome/Edge à effectuer
+> **Statut** : V2.0 avec additifs « navigation et permissions », « cookies, pop-ups et recherches multi-sources » et « indicateurs visuels » implémentés, ainsi que les additifs « questions utilisateur (ask_user) », « groupes d'onglets colorés par conversation » et « dictée vocale continue » — 422 tests automatisés verts ; recette manuelle Chrome/Edge à effectuer
 
 **Vibe Browser** est une extension de navigateur (Manifest V3) inspirée des fonctionnalités publiques de *Claude for Chrome*, connectée à l'**API Mistral**. Elle permet de discuter avec un modèle Mistral en streaming, de lire la page active, de faire agir l'assistant sur la page sous contrôle utilisateur, de mémoriser un profil chiffré pour pré-remplir des formulaires, et de générer des documents à partir de modèles personnels.
 
@@ -128,6 +128,10 @@ Pour reconstruire le ZIP soi-même : `npm run package` (génère `dist/vibe-brow
    - Ta réponse lui revient comme résultat d'outil : il agit ensuite selon elle, sans jamais la deviner.
    - En mode **Question**, la lecture de la page est libre, mais toute interaction (clic, saisie, navigation, ouverture d'onglet) exige d'abord une question via cette carte ; il agit ensuite selon ta réponse. Limite assumée : ce verrou est inscrit dans le prompt, pas bloqué techniquement.
    - La carte attend ta réponse 5 minutes (contre 60 s pour une permission) ; sans réponse, l'assistant le signale et ne suppose rien.
+
+6. **Dictée vocale (micro)** :
+   - Sans clé API, la dictée utilise la reconnaissance vocale du navigateur en **mode continu** : les pauses ne coupent plus, et le texte s'affiche **au fur et à mesure** dans la zone de saisie. Si le navigateur termine la session (silence long), elle est relancée automatiquement ; un second clic sur le micro arrête et valide le texte.
+   - Avec clé API, l'audio est enregistré puis transcrit par Voxtral au moment de l'arrêt.
 
 À la réouverture d'une conversation, le fil revient automatiquement tout en bas, sur le dernier message. Si vous remontez pendant la lecture, un petit bouton rond avec une flèche vers le bas apparaît dans la discussion ; un clic ramène tout le fil en bas. Tant que vous lisez plus haut, les nouveaux messages ne forcent pas le scroll automatique.
 
@@ -339,7 +343,7 @@ npm run test:actions
 
 ### Tests implémentés
 
-État vérifié : **416 tests sur 416 passent** avec `npm run test:all`. La syntaxe des 53 fichiers JS/MJS, les JSON, les identifiants HTML, les références locales, le CSS et `git diff --check` sont également validés. Il s'agit de tests unitaires, d'intégration simulée et d'une recette Chrome headless sur une fixture DOM, pas d'une mesure de couverture ni de la recette complète sur les sites réels dans Chrome/Edge.
+État vérifié : **422 tests sur 422 passent** avec `npm run test:all`. La syntaxe des 53 fichiers JS/MJS, les JSON, les identifiants HTML, les références locales, le CSS et `git diff --check` sont également validés. Il s'agit de tests unitaires, d'intégration simulée et d'une recette Chrome headless sur une fixture DOM, pas d'une mesure de couverture ni de la recette complète sur les sites réels dans Chrome/Edge.
 
 | Module | Tests | Couverture |
 |--------|-------|------------|

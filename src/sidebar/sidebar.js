@@ -72,8 +72,36 @@ function openMicPermissionPage() {
   showErrorMessage("Le micro n'est pas autorisé. Un onglet s'est ouvert : cliquez sur « Autoriser le micro », puis réessayez la dictée.");
 }
 
-// Sans clé Mistral : reconnaissance vocale du navigateur (Google, via Chrome ou Brave)
+// Sans clé Mistral : reconnaissance vocale du navigateur (Google, via Chrome ou Brave).
+// Mode continu + résultats provisoires : les pauses ne coupent plus la dictée et le
+// texte s'affiche au fur et à mesure. Si le navigateur termine quand même la session
+// (silence long), on relance tant que l'utilisateur n'a pas appuyé sur le micro.
 let speechRec = null;
+let dictationActive = false;
+let dictationPrefix = '';
+let dictationCommitted = '';
+let dictationSessionFinals = '';
+let dictationInterim = '';
+
+function renderDictation() {
+  const parts = [dictationPrefix, dictationCommitted, dictationSessionFinals, dictationInterim]
+    .map((part) => part.trim())
+    .filter(Boolean);
+  elements.messageInput.value = parts.join(' ');
+  resizeInput();
+}
+
+/** Consolide l'acquis de la session en cours (finals + provisoire) avant relance ou arrêt. */
+function commitDictationSession() {
+  const acquired = [dictationSessionFinals.trim(), dictationInterim.trim()].filter(Boolean).join(' ');
+  if (acquired) {
+    dictationCommitted = [dictationCommitted.trim(), acquired].filter(Boolean).join(' ');
+  }
+  dictationSessionFinals = '';
+  dictationInterim = '';
+  renderDictation();
+}
+
 async function startBrowserDictation() {
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Rec) {
@@ -88,21 +116,50 @@ async function startBrowserDictation() {
   }
   const rec = new Rec();
   rec.lang = 'fr-FR';
-  rec.interimResults = false;
+  rec.continuous = true;
+  rec.interimResults = true;
   rec.maxAlternatives = 1;
+  dictationPrefix = elements.messageInput.value;
+  dictationCommitted = '';
+  dictationSessionFinals = '';
+  dictationInterim = '';
+  dictationActive = true;
   rec.onresult = (e) => {
-    const text = Array.from(e.results).map(r => r[0].transcript).join(' ');
-    if (text.trim()) insertDictatedText(text);
+    // Reconstruction complète de la session : idempotent, jamais de duplication.
+    let finals = '';
+    let interim = '';
+    for (let i = 0; i < e.results.length; i++) {
+      const result = e.results[i];
+      const transcript = (result[0]?.transcript ?? '').trim();
+      if (!transcript) continue;
+      if (result.isFinal) finals += (finals ? ' ' : '') + transcript;
+      else interim += (interim ? ' ' : '') + transcript;
+    }
+    dictationSessionFinals = finals;
+    dictationInterim = interim;
+    renderDictation();
   };
   rec.onerror = (e) => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+      dictationActive = false;
       openMicPermissionPage();
-    } else {
+    } else if (e.error !== 'aborted' && e.error !== 'no-speech') {
       showErrorMessage(`Dictée du navigateur : ${e.error}.`);
     }
   };
   rec.onend = () => {
+    commitDictationSession();
+    // Temporisation : tant que l'utilisateur n'a pas arrêté, on relance.
+    if (dictationActive && speechRec === rec) {
+      try {
+        rec.start();
+        return;
+      } catch {
+        // Relance impossible : on termine proprement ci-dessous.
+      }
+    }
     speechRec = null;
+    dictationActive = false;
     document.getElementById('micBtn').classList.remove('recording');
   };
   speechRec = rec;
@@ -112,6 +169,7 @@ async function startBrowserDictation() {
 
 async function toggleDictation() {
   if (speechRec) {
+    dictationActive = false;
     speechRec.stop();
     return;
   }
