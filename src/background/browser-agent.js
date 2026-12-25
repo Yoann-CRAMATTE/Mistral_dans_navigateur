@@ -257,6 +257,9 @@ async function openNewTab(url, ctx) {
   if (!check.allowed) return { text: check.reason };
   const tab = await chrome.tabs.create({ url });
   ctx.tabIds.add(tab.id);
+  // Coloration incrémentale : l'onglet rejoint dès sa création le groupe
+  // coloré de la conversation (filet de sécurité en fin de tâche également).
+  await groupTaskTabs(ctx);
   ctx.shot = null;
   await startWorkIndicator(tab.id);
   await sleep(500);
@@ -827,6 +830,7 @@ async function groupTaskTabs(ctx) {
       if (!known) groupId = null;
     }
     groupId = await chrome.tabGroups.group(groupId != null ? { groupId, tabIds: existing } : { tabIds: existing });
+    ctx.tabGroupId = groupId;
     await chrome.tabGroups.update(groupId, { title: groupTitle(ctx.originalTask), color: ctx.tabGroupColor || 'orange' });
     if (typeof ctx.onGroupId === 'function') await ctx.onGroupId(groupId);
   } catch (error) {

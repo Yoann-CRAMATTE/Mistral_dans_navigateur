@@ -938,7 +938,7 @@ describe('Agent navigateur - groupe d’onglets par conversation', () => {
     };
   }
 
-  it('colore le groupe avec la couleur de la conversation et inclut l’onglet de départ', async () => {
+  it('colore le groupe dès la première ouverture, onglet de départ inclus', async () => {
     const { calls } = installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
     const originalFetch = globalThis.fetch;
     mockFetchTwoOpens();
@@ -952,11 +952,13 @@ describe('Agent navigateur - groupe d’onglets par conversation', () => {
         emit() {},
         shouldStop: () => false,
       });
-      const group = calls.tabGroups.find((c) => c.method === 'group');
-      const update = calls.tabGroups.find((c) => c.method === 'update');
-      assert.ok(group, 'groupe créé');
-      assert.deepStrictEqual(group.tabIds, [101, 102, 1], 'onglets ouverts + onglet de départ');
-      assert.ok(update, 'groupe renommé');
+      const groups = calls.tabGroups.filter((c) => c.method === 'group');
+      assert.ok(groups.length >= 1, 'groupe créé');
+      assert.deepStrictEqual(groups[0].tabIds, [101, 1], 'dès la première ouverture : onglet ouvert + onglet de départ');
+      const last = groups[groups.length - 1];
+      assert.deepStrictEqual(last.tabIds, [101, 102, 1], 'le second onglet rejoint le même groupe');
+      const updates = calls.tabGroups.filter((c) => c.method === 'update');
+      const update = updates[updates.length - 1];
       assert.strictEqual(update.color, 'yellow', 'couleur de la conversation');
       assert.strictEqual(update.title, 'Vibe : Compare A et B');
     } finally {
@@ -964,12 +966,46 @@ describe('Agent navigateur - groupe d’onglets par conversation', () => {
     }
   });
 
-  it('réutilise le groupe existant de la conversation et rappelle onGroupId', async () => {
+  it('colore les onglets pendant la tâche, avant la réponse finale', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
+    const originalFetch = globalThis.fetch;
+    let apiCall = 0;
+    let groupDuringTask = null;
+    globalThis.fetch = async () => {
+      apiCall += 1;
+      if (apiCall === 2) {
+        // Les outils du premier tour ont déjà tourné : le groupe doit déjà exister
+        groupDuringTask = calls.tabGroups.find((c) => c.method === 'group') ?? null;
+      }
+      const message = apiCall === 1
+        ? { content: '', tool_calls: [{ id: 'c1', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://a.example/' }) } }] }
+        : { content: 'Terminé.' };
+      return { ok: true, json: async () => ({ choices: [{ message }] }) };
+    };
+    try {
+      await runBrowserTask({
+        task: 'Ouvre A',
+        apiKey: 'test',
+        model: 'test',
+        tabGroup: { key: 'conv-2', color: 'orange', groupId: null },
+        sourceTabId: 1,
+        emit() {},
+        shouldStop: () => false,
+      });
+      assert.ok(groupDuringTask, 'groupe créé pendant la tâche, avant la fin');
+      assert.deepStrictEqual(groupDuringTask.tabIds, [101, 1], 'dès la première ouverture');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('réutilise le groupe de la conversation d’un tour à l’autre et rappelle onGroupId', async () => {
     const { calls } = installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
     const originalFetch = globalThis.fetch;
     const remembered = [];
     const runOnce = async (tabGroup) => {
       mockFetchTwoOpens();
+      const before = calls.tabGroups.length;
       await runBrowserTask({
         task: 'Compare A et B',
         apiKey: 'test',
@@ -980,17 +1016,18 @@ describe('Agent navigateur - groupe d’onglets par conversation', () => {
         emit() {},
         shouldStop: () => false,
       });
+      return calls.tabGroups.slice(before);
     };
     try {
-      await runOnce({ key: 'conv-1', color: 'orange', groupId: null });
-      assert.deepStrictEqual(remembered, [77], 'premier groupe créé et mémorisé');
+      const firstTurn = await runOnce({ key: 'conv-1', color: 'orange', groupId: null });
+      assert.ok(remembered.length >= 1 && remembered.every((id) => id === 77), 'premier groupe créé (77) et mémorisé à chaque groupement');
+      assert.ok(firstTurn.some((c) => c.method === 'group' && c.groupId === undefined), 'création au premier tour');
 
-      await runOnce({ key: 'conv-1', color: 'orange', groupId: 77 });
-      const groupCalls = calls.tabGroups.filter((c) => c.method === 'group');
-      assert.strictEqual(groupCalls.length, 2);
-      assert.strictEqual(groupCalls[1].groupId, 77, 'second tour ajoute au groupe existant');
-      assert.deepStrictEqual(remembered, [77, 77]);
-      assert.strictEqual(calls.tabGroups.filter((c) => c.method === 'update').length, 2);
+      const secondTurn = await runOnce({ key: 'conv-1', color: 'orange', groupId: 77 });
+      const secondGroups = secondTurn.filter((c) => c.method === 'group');
+      assert.ok(secondGroups.length >= 1, 'groupement au second tour');
+      assert.ok(secondGroups.every((c) => c.groupId === 77), 'tous les appels réutilisent le groupe 77');
+      assert.ok(remembered.every((id) => id === 77), 'onGroupId rappelle toujours 77');
     } finally {
       globalThis.fetch = originalFetch;
     }

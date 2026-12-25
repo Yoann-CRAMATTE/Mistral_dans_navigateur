@@ -184,3 +184,41 @@ describe('SW - ask_user vers le moteur local', () => {
     nativePort.emit({ type: 'done' }); // termine le tour pour le test suivant
   });
 });
+
+describe('SW - groupe d’onglets coloré (moteur local)', () => {
+  it('colore les onglets dès leur ouverture, pendant le tour, onglet de départ inclus', async () => {
+    current.stores.local.engine = 'local';
+
+    await current.port.emit({
+      type: 'MESSAGE',
+      conversationId: 'Grp1',
+      content: 'Compare A et B',
+      history: [],
+      documents: [],
+    });
+    const prompt = nativePort.sent.find((m) => m.type === 'prompt');
+    assert.ok(prompt, 'prompt natif envoyé');
+
+    // L'agent ouvre un premier onglet via le moteur local : le groupe doit
+    // se former immédiatement, pendant la tâche (open_new_tab attend ~500 ms).
+    nativePort.emit({ type: 'browser_tool', id: 't1', name: 'open_tab', args: { url: 'https://a.example/' } });
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    const firstGroup = current.calls.tabGroups.find((c) => c.method === 'group');
+    assert.ok(firstGroup, 'groupe créé dès la première ouverture, pendant la tâche');
+    assert.deepStrictEqual(firstGroup.tabIds, [101, 1], 'onglet ouvert + onglet de départ');
+
+    // Second onglet : il rejoint le même groupe
+    nativePort.emit({ type: 'browser_tool', id: 't2', name: 'open_tab', args: { url: 'https://b.example/' } });
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    const groups = current.calls.tabGroups.filter((c) => c.method === 'group');
+    assert.deepStrictEqual(groups[groups.length - 1].tabIds, [101, 102, 1], 'le second onglet rejoint le groupe');
+
+    // Fin du tour : filet de sécurité, le groupe reste unique et coloré
+    nativePort.emit({ type: 'done' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const update = current.calls.tabGroups.find((c) => c.method === 'update');
+    assert.ok(update, 'groupe renommé et coloré');
+    assert.strictEqual(update.color, 'orange', 'première conversation : orange');
+    assert.strictEqual(update.title, 'Vibe : Compare A et B');
+  });
+});
