@@ -71,8 +71,10 @@ export const SYSTEM_PROMPT = [
   "Réponds en français, de façon concise, et dis clairement ce que tu as fait."
 ].join('\n');
 
-// Mode « Question » : réponses seules, aucun accès à la page
-const QUESTION_PROMPT = "Tu es Vibe, un assistant. Réponds en français, de façon concise. Tu ne peux pas agir sur la page ni la lire : réponds à partir de la conversation et des documents joints.";
+// Mode « Question » : aucune action sur le navigateur (aucun outil n'est fourni
+// à l'API), mais le contexte de la page active est joint automatiquement à
+// chaque message — le modèle peut l'utiliser, et l'ignorer si non pertinent.
+export const QUESTION_PROMPT = "Tu es Vibe, un assistant. Réponds en français, de façon concise. Tu ne peux pas agir sur le navigateur (aucune ouverture d'onglet, aucun clic, aucune navigation) : réponds à partir de la conversation, des documents joints et du contexte de la page active fourni dans le message. Utilise ce contexte de page quand la question porte sur la page, et ignore-le quand la question porte sur l'application ou la conversation.";
 
 const KEYS = {
   Enter: { keyCode: 13, code: 'Enter', text: '\r' },

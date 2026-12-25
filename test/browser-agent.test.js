@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 
 import { installBrowserMock, createToolContext } from './helpers/browser-mock.js';
-import { runTool, runLiveTool, configureLiveTools, runBrowserTask, parsePlan, detectBrokenPage, SYSTEM_PROMPT } from '../src/background/browser-agent.js';
+import { runTool, runLiveTool, configureLiveTools, runBrowserTask, parsePlan, detectBrokenPage, SYSTEM_PROMPT, QUESTION_PROMPT } from '../src/background/browser-agent.js';
 import { listSitePermissions } from '../src/shared/site-access.js';
 import { stopAllWorkIndicators } from '../src/background/work-indicator.js';
 
@@ -822,5 +822,15 @@ describe('Agent navigateur - boucle de contrôle', () => {
     assert.match(SYSTEM_PROMPT, /n'invente jamais/i);
     assert.match(SYSTEM_PROMPT, /page active/i, 'lire la page active d’abord');
     assert.match(SYSTEM_PROMPT, /PAGE EN ERREUR/, 'exploiter le signal de l’outil');
+  });
+});
+
+describe('Agent navigateur - mode Question', () => {
+  it('le prompt Question autorise l’usage du contexte de page joint automatiquement', () => {
+    assert.ok(QUESTION_PROMPT, 'QUESTION_PROMPT exporté');
+    assert.doesNotMatch(QUESTION_PROMPT, /ni la lire/, 'ne doit plus interdire la lecture du contexte joint');
+    assert.match(QUESTION_PROMPT, /page active|contexte de (la )?page/i, 'mentionne le contexte de page fourni');
+    assert.match(QUESTION_PROMPT, /ne peux pas agir/i, 'interdiction d’agir conservée (aucun outil)');
+    assert.match(QUESTION_PROMPT, /ignore/i, 'invité à ignorer le contexte si non pertinent');
   });
 });

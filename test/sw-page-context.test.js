@@ -116,4 +116,24 @@ describe('SW - contexte de page automatique vers le moteur local', () => {
 
     nativePort.emit({ type: 'done' });
   });
+
+  it('transmet le mode Question au prompt natif', async () => {
+    current.stores.local.engine = 'local';
+
+    await current.port.emit({
+      type: 'MESSAGE',
+      conversationId: 'CtxQ',
+      content: 'Va sur un site et clique',
+      history: [],
+      documents: [],
+      mode: 'question',
+    });
+
+    const prompt = nativePort.sent.find((m) => m.type === 'prompt');
+    assert.ok(prompt, 'prompt natif envoyé');
+    assert.match(prompt.text, /Mode Question/);
+    assert.match(prompt.text, /aucun outil/i);
+
+    nativePort.emit({ type: 'done' });
+  });
 });

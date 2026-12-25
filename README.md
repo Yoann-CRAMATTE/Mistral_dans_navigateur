@@ -1,6 +1,6 @@
 # Vibe Browser - Extension Chrome/Edge avec assistant Mistral
 
-> **Statut** : V2.0 avec additifs « navigation et permissions », « cookies, pop-ups et recherches multi-sources » et « indicateurs visuels » implémentés — 382 tests automatisés verts ; recette manuelle Chrome/Edge à effectuer
+> **Statut** : V2.0 avec additifs « navigation et permissions », « cookies, pop-ups et recherches multi-sources » et « indicateurs visuels » implémentés — 387 tests automatisés verts ; recette manuelle Chrome/Edge à effectuer
 
 **Vibe Browser** est une extension de navigateur (Manifest V3) inspirée des fonctionnalités publiques de *Claude for Chrome*, connectée à l'**API Mistral**. Elle permet de discuter avec un modèle Mistral en streaming, de lire la page active, de faire agir l'assistant sur la page sous contrôle utilisateur, de mémoriser un profil chiffré pour pré-remplir des formulaires, et de générer des documents à partir de modèles personnels.
 

@@ -253,3 +253,29 @@ describe('Moteur local - contexte de page automatique', () => {
     assert.match(prompt.text, /Résume/);
   });
 });
+
+describe('Moteur local - mode Question', () => {
+  it('buildLocalPrompt interdit les outils en mode Question', async () => {
+    const { engine } = await loadEngine();
+    const prompt = engine.buildLocalPrompt('Va sur amazon et achète', { mode: 'question' });
+    assert.match(prompt, /Mode Question/);
+    assert.match(prompt, /aucun outil/i);
+    assert.match(prompt, /Va sur amazon et achète/);
+  });
+
+  it('buildLocalPrompt en mode automatique ne contient pas la restriction', async () => {
+    const { engine } = await loadEngine();
+    const prompt = engine.buildLocalPrompt('Bonjour', { mode: 'auto' });
+    assert.doesNotMatch(prompt, /Mode Question/);
+  });
+
+  it('sendLocal transmet le mode Question dans le prompt natif même sans contexte', async () => {
+    const { engine, ports } = await loadEngine();
+    const cb = callbacks();
+    engine.sendLocal('Ouvre un onglet', { mode: 'question', ...cb });
+    const prompt = ports[0].sent.find((m) => m.type === 'prompt');
+    assert.ok(prompt, 'prompt natif envoyé');
+    assert.match(prompt.text, /Mode Question/);
+    assert.match(prompt.text, /Ouvre un onglet/);
+  });
+});

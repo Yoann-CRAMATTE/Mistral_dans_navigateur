@@ -1510,6 +1510,7 @@ chrome.runtime.onConnect.addListener((port) => {
                 history: message.history ?? [],
                 documents: message.documents ?? [],
                 pageContext: message.context ?? null,
+                mode: message.mode ?? null,
                 onChunk: (chunk) => postAgentMessage(port, generation, { type: 'CHUNK', chunk }),
                 onDone: (full) => {
                   stopAllWorkIndicators().then(() => postAgentMessage(port, generation, { type: 'COMPLETE', response: full }));
