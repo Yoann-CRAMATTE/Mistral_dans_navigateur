@@ -55,7 +55,7 @@ function installServiceWorkerMock() {
 
 // Importe une fois le vrai service worker avec les API Chrome simulées.
 installServiceWorkerMock();
-await import('../src/background/service-worker.js');
+const swModule = await import('../src/background/service-worker.js');
 assert.strictEqual(typeof onRuntimeMessage, 'function');
 assert.strictEqual(typeof onConnect, 'function');
 
@@ -90,6 +90,19 @@ function dispatch(request) {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error('Réponse du service worker expirée')), 3000);
     const result = onRuntimeMessage(request, { tab: { id: 1 } }, (response) => {
+      clearTimeout(timeout);
+      resolve(response);
+    });
+    assert.strictEqual(result, true);
+  });
+}
+
+// Émet depuis une page d'extension (sidebar, options) : pas de sender.tab,
+// seul request.tabId porte l'onglet visé.
+function dispatchFrom(request, sender = {}) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Réponse du service worker expirée')), 3000);
+    const result = onRuntimeMessage(request, sender, (response) => {
       clearTimeout(timeout);
       resolve(response);
     });
@@ -251,5 +264,105 @@ describe('Service worker - moteur local', () => {
     assert.match(sent[1].text, /Liste les onglets/);
     assert.match(sent[2].text, /Recherche précédente B/);
     assert.doesNotMatch(sent[2].text, /Compare les pneus/);
+  });
+});
+
+describe('Service worker - CHECK_CONNECTION', () => {
+  it('répond ok avec le nombre de modèles quand la clé est valide', async () => {
+    current.stores.local.apiKey = 'cle-test';
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({ data: [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }] }),
+    });
+    try {
+      const response = await dispatch({ type: 'CHECK_CONNECTION' });
+      assert.strictEqual(response.status, 'ok');
+      assert.strictEqual(response.count, 3);
+      assert.deepStrictEqual(response.models, ['m1', 'm2', 'm3']);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('répond missing quand aucune clé n’est configurée', async () => {
+    const response = await dispatch({ type: 'CHECK_CONNECTION' });
+    assert.strictEqual(response.status, 'missing');
+  });
+
+  it('accepte une clé fournie explicitement (formulaire Options)', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+      assert.strictEqual(options.headers.Authorization, 'Bearer cle-formulaire');
+      return { ok: false, status: 401 };
+    };
+    try {
+      const response = await dispatch({ type: 'CHECK_CONNECTION', apiKey: 'cle-formulaire' });
+      assert.strictEqual(response.status, 'invalid');
+      assert.strictEqual(response.httpStatus, 401);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe('Service worker - messages depuis une page d’extension', () => {
+  it('GET_PAGE_CONTEXT honore request.tabId quand le sender n’a pas d’onglet', async () => {
+    // La sidebar envoie { type, tabId } avec un sender sans tab : sender.tab
+    // n'existe que pour les content scripts. Le SW doit utiliser request.tabId.
+    const response = await dispatchFrom({ type: 'GET_PAGE_CONTEXT', tabId: 1 }, {});
+    assert.strictEqual(response.error, undefined, `erreur inattendue : ${response.error}`);
+    assert.strictEqual(response.success, true);
+    assert.ok(response.context, 'contexte de page retourné');
+    assert.strictEqual(response.context.text, 'Page ordinaire');
+  });
+
+  it('GET_PAGE_CONTEXT refuse toujours sans aucun tabId', async () => {
+    const response = await dispatchFrom({ type: 'GET_PAGE_CONTEXT' }, {});
+    assert.strictEqual(response.error, 'No tab ID');
+  });
+});
+
+describe('Service worker - contexte de page automatique', () => {
+  it('buildTaskWithContext préfixe la page active avant la question', () => {
+    const task = swModule.buildTaskWithContext('Ma question', [], { title: 'P', url: 'https://ex.fr', text: 'Texte page' });
+    assert.match(task, /--- Page active : P \(https:\/\/ex\.fr\) ---/);
+    assert.match(task, /Texte page/);
+    assert.ok(task.endsWith('Ma question'), 'la question reste à la fin');
+  });
+
+  it('buildTaskWithContext combine page et documents, et reste identique sans contexte', () => {
+    const withDocs = swModule.buildTaskWithContext('Q', [{ name: 'doc.txt', text: 'D' }], { title: 'P', url: 'u', text: 'T' });
+    assert.match(withDocs, /--- Page active/);
+    assert.match(withDocs, /--- Document : doc\.txt ---/);
+    assert.strictEqual(swModule.buildTaskWithContext('Q', [], null), 'Q');
+    assert.strictEqual(swModule.buildTaskWithContext('Q', [], { title: 'Seul un titre' }), 'Q');
+  });
+});
+
+describe('Service worker - groupes d’onglets par conversation', () => {
+  it('attribue une couleur différente à chaque conversation et la mémorise', async () => {
+    const first = await swModule.conversationTabGroup({ conversationId: 'conv-A' });
+    assert.strictEqual(first.key, 'conv-A');
+    assert.strictEqual(first.color, 'orange');
+    assert.strictEqual(first.groupId, null);
+
+    const second = await swModule.conversationTabGroup({ conversationId: 'conv-B' });
+    assert.strictEqual(second.color, 'yellow', 'deuxième conversation : couleur suivante');
+
+    const again = await swModule.conversationTabGroup({ conversationId: 'conv-A' });
+    assert.strictEqual(again.color, 'orange', 'même couleur retrouvée');
+    assert.strictEqual(again.groupId, null);
+  });
+
+  it('rememberGroupId mémorise le groupe pour les tours suivants', async () => {
+    await swModule.conversationTabGroup({ conversationId: 'conv-C' });
+    await swModule.rememberGroupId('conv-C', 77);
+    const result = await swModule.conversationTabGroup({ conversationId: 'conv-C' });
+    assert.strictEqual(result.groupId, 77);
+  });
+
+  it('activeSourceTabId renvoie l’onglet actif', async () => {
+    assert.strictEqual(await swModule.activeSourceTabId(), 1);
   });
 });

@@ -68,3 +68,53 @@
   font-size: 11px;
   color: var(--text-muted, #888);
 }
+
+/* Carte question (outil ask_user) : choix à sélectionner + réponse libre. */
+.question-card {
+  border-left-color: var(--accent-color, #2e9e6b);
+}
+
+.question-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.question-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color, #d8d8d8);
+  border-radius: 8px;
+  background: var(--bg-secondary, #f8f8f8);
+  font-size: 13px;
+  color: var(--text-primary, #1a1a1a);
+  cursor: pointer;
+}
+
+.question-option:has(input:checked) {
+  border-color: var(--primary-color, #6666ff);
+}
+
+.question-option input {
+  accent-color: var(--primary-color, #6666ff);
+}
+
+.question-other-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 4px 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color, #d8d8d8);
+  border-radius: 8px;
+  background: var(--bg-primary, #fff);
+  color: var(--text-primary, #1a1a1a);
+  font: inherit;
+  font-size: 13px;
+}
+
+.question-other-input[hidden] {
+  display: none;
+}

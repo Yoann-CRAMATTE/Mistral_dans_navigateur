@@ -23,7 +23,9 @@ function createStorageArea(store) {
 export function installBrowserMock(initialTabs = [], { pageTextByUrl = {}, consentByUrl = {}, persistentConsent = false } = {}) {
   const tabs = initialTabs.map((tab) => ({ ...tab }));
   const stores = { local: {}, session: {} };
-  const calls = { create: [], update: [], cdp: [], scripting: [], events: [] };
+  const calls = { create: [], update: [], cdp: [], scripting: [], events: [], tabGroups: [] };
+  let nextGroupId = 77;
+  const knownGroups = new Set();
   const consentReads = new Map();
   const popupReads = new Map();
   const clearConsent = (tab) => {
@@ -130,6 +132,16 @@ export function installBrowserMock(initialTabs = [], { pageTextByUrl = {}, conse
         if (source.includes('setConsentToggle')) {
           return [{ result: { found: true, label: args[0]?.label, checked: args[0]?.checked } }];
         }
+        if (source.includes('window.getSelection')) {
+          // extractPageContext (service worker) : retourne un objet contexte complet.
+          return [{
+            result: {
+              text: tab?.pageText ?? pageTextByUrl[tab?.url] ?? 'Page ordinaire',
+              selection: tab?.selection ?? '',
+              title: tab?.title ?? 'Page de test',
+            },
+          }];
+        }
         if (source.includes('document.body?.innerText')) {
           calls.events.push(`text:${tab?.url || ''}`);
           return [{ result: tab?.pageText ?? pageTextByUrl[tab?.url] ?? 'Page ordinaire' }];
@@ -150,6 +162,24 @@ export function installBrowserMock(initialTabs = [], { pageTextByUrl = {}, conse
           clearConsent(tabs.find((tab) => tab.id === Number(target.tabId)));
         }
         return {};
+      },
+    },
+    tabGroups: {
+      async group(options) {
+        calls.tabGroups.push({ method: 'group', ...options });
+        if (options.groupId != null) return options.groupId;
+        const id = nextGroupId++;
+        knownGroups.add(id);
+        return id;
+      },
+      async get(groupId) {
+        calls.tabGroups.push({ method: 'get', groupId });
+        if (!knownGroups.has(Number(groupId))) throw new Error('Groupe introuvable');
+        return { id: Number(groupId) };
+      },
+      async update(groupId, options) {
+        calls.tabGroups.push({ method: 'update', groupId, ...options });
+        return { id: groupId, ...options };
       },
     },
   };

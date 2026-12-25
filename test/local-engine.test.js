@@ -222,3 +222,62 @@ describe('Moteur local - courses à l’annulation', () => {
     ports[1].emit({ type: 'done' });
   });
 });
+
+describe('Moteur local - contexte de page automatique', () => {
+  it('buildLocalPrompt inclut la page active quand elle est fournie', async () => {
+    const { engine } = await loadEngine();
+    const prompt = engine.buildLocalPrompt('Résume cette page', {
+      pageContext: { title: 'Ma page', url: 'https://ex.fr', text: 'Contenu de la page', selection: 'un passage' },
+    });
+    assert.match(prompt, /\[Page active/);
+    assert.match(prompt, /Ma page \(https:\/\/ex\.fr\)/);
+    assert.match(prompt, /Contenu de la page/);
+    assert.match(prompt, /un passage/);
+    assert.match(prompt, /Résume cette page/);
+  });
+
+  it('buildLocalPrompt sans pageContext reste inchangé', async () => {
+    const { engine } = await loadEngine();
+    const prompt = engine.buildLocalPrompt('Bonjour', {});
+    assert.doesNotMatch(prompt, /Page active/);
+    assert.match(prompt, /Bonjour/);
+  });
+
+  it('sendLocal transmet le contexte de page dans le prompt natif', async () => {
+    const { engine, ports } = await loadEngine();
+    const cb = callbacks();
+    engine.sendLocal('Résume', { pageContext: { title: 'P', url: 'https://ex.fr', text: 'T' }, ...cb });
+    const prompt = ports[0].sent.find((m) => m.type === 'prompt');
+    assert.ok(prompt, 'prompt natif envoyé');
+    assert.match(prompt.text, /\[Page active/);
+    assert.match(prompt.text, /Résume/);
+  });
+});
+
+describe('Moteur local - mode Question', () => {
+  it('buildLocalPrompt exige ask_user avant d’agir en mode Question', async () => {
+    const { engine } = await loadEngine();
+    const prompt = engine.buildLocalPrompt('Va sur amazon et achète', { mode: 'question' });
+    assert.match(prompt, /Mode Question/);
+    assert.match(prompt, /ask_user/);
+    assert.doesNotMatch(prompt, /aucun outil/i);
+    assert.match(prompt, /Va sur amazon et achète/);
+  });
+
+  it('buildLocalPrompt en mode automatique ne contient pas la restriction', async () => {
+    const { engine } = await loadEngine();
+    const prompt = engine.buildLocalPrompt('Bonjour', { mode: 'auto' });
+    assert.doesNotMatch(prompt, /Mode Question/);
+  });
+
+  it('sendLocal transmet le mode Question dans le prompt natif même sans contexte', async () => {
+    const { engine, ports } = await loadEngine();
+    const cb = callbacks();
+    engine.sendLocal('Ouvre un onglet', { mode: 'question', ...cb });
+    const prompt = ports[0].sent.find((m) => m.type === 'prompt');
+    assert.ok(prompt, 'prompt natif envoyé');
+    assert.match(prompt.text, /Mode Question/);
+    assert.match(prompt.text, /ask_user/);
+    assert.match(prompt.text, /Ouvre un onglet/);
+  });
+});

@@ -42,4 +42,25 @@ describe('Courtier de permissions utilisateur', () => {
     assert.strictEqual(result.approved, false);
     assert.strictEqual(result.reason, 'disconnect');
   });
+
+  it('transmet la réponse libre (answer) au demandeur', async () => {
+    const broker = createPermissionBroker();
+    const port = fakePort();
+    const pending = broker.request(port, { kind: 'question', question: 'Quelle couleur ?', options: ['Rouge', 'Bleu'] });
+    const id = port.messages[0].id;
+    assert.strictEqual(broker.resolve({ id, approved: true, answer: 'Bleu' }), true);
+    const result = await pending;
+    assert.strictEqual(result.approved, true);
+    assert.strictEqual(result.answer, 'Bleu');
+  });
+
+  it('accepte un délai propre à une demande (question : plus long)', async () => {
+    const broker = createPermissionBroker({ timeoutMs: 10 });
+    const port = fakePort();
+    const slow = broker.request(port, { kind: 'question', question: 'Q ?' }, 10000);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.strictEqual(broker.pendingCount, 1, 'le délai propre à la demande prime sur le défaut');
+    broker.disconnect(port);
+    assert.strictEqual((await slow).reason, 'disconnect');
+  });
 });

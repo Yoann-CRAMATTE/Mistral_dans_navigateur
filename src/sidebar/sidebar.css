@@ -735,24 +735,6 @@ body {
   font-size: 13px;
 }
 
-/* Context indicator */
-.context-indicator {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  background: var(--primary-light);
-  border-radius: var(--border-radius-sm);
-  font-size: 12px;
-  color: var(--primary-color);
-  margin-bottom: 16px;
-}
-
-.context-indicator .icon {
-  width: 16px;
-  height: 16px;
-}
-
 /* Code blocks in messages */
 .message-text pre {
   background: rgba(0, 0, 0, 0.05);
@@ -1752,13 +1734,9 @@ body {
   color: var(--primary-color);
 }
 
-/* Bulle Vibe, métadonnées et chat pixel au-dessus d'elle */
+/* Bulle Vibe et métadonnées */
 .message.assistant {
   position: relative;
-}
-
-.message.assistant.cat-host {
-  margin-top: 34px;
 }
 
 .message.assistant .message-text {
@@ -1766,6 +1744,27 @@ body {
   background: var(--bg-secondary);
   border: 1px solid var(--border-soft);
   border-radius: 12px;
+}
+
+/* Tableaux markdown dans les bulles */
+.md-table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 6px 0;
+  font-size: 12px;
+}
+
+.md-table th,
+.md-table td {
+  border: 1px solid var(--border-soft);
+  padding: 4px 6px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.md-table th {
+  background: var(--bg-primary);
+  font-weight: 600;
 }
 
 .message.assistant .message-time {
@@ -1801,42 +1800,6 @@ body {
   position: relative;
 }
 
-.input-cat {
-  position: absolute;
-  top: -34px;
-  right: 14px;
-  z-index: 3;
-  width: 48px;
-  height: 42px;
-  pointer-events: none;
-}
-
-.input-cat-img {
-  display: block;
-  width: 48px;
-  height: 42px;
-  image-rendering: pixelated;
-}
-
-.input-cat-img[hidden] {
-  display: none;
-}
-
-.input-cat-zs {
-  position: absolute;
-  top: -16px;
-  right: -8px;
-  color: var(--text-secondary);
-}
-
-.input-cat-zs[hidden] {
-  display: none;
-}
-
-.input-cat-zs-svg {
-  display: block;
-}
-
 .response-timer[hidden] {
   display: none;
 }
@@ -1857,9 +1820,9 @@ body {
 
 .pixel-cat {
   position: absolute;
-  top: -32px;
-  right: 10px;
-  z-index: 2;
+  top: -28px;
+  left: calc(100% - 46px);
+  z-index: 3;
   width: 32px;
   height: 34px;
   pointer-events: none;
@@ -1873,13 +1836,265 @@ body {
   image-rendering: pixelated;
 }
 
-/* Le chat reste perché sur le coin haut-droit de la bulle : il tapote de la patte et remue la queue. */
-.pixel-cat.walking .cat-paw {
-  animation: cat-paw-tap 0.45s steps(2, end) infinite alternate;
+/* Patrouille pendant le travail : le chat de profil à quatre pattes part du
+   coin droit, traverse la barre et fait demi-tour à chaque extrémité.
+   Il regarde à gauche par défaut : scaleX(-1) le tourne vers la droite. */
+.pixel-cat.walking {
+  top: -28px;
+  left: calc(100% - 54px);
+  width: 40px;
+  height: 36px;
+  animation: cat-patrol 7s linear infinite;
 }
 
-.pixel-cat.walking .cat-tail {
-  animation: cat-tail-wag 0.8s steps(2, end) infinite alternate;
+@keyframes cat-patrol {
+  0%   { left: calc(100% - 54px); transform: scaleX(1); }
+  49%  { left: 8px;               transform: scaleX(1); }
+  50%  { left: 8px;               transform: scaleX(-1); }
+  99%  { left: calc(100% - 54px); transform: scaleX(-1); }
+  100% { left: calc(100% - 54px); transform: scaleX(1); }
+}
+
+/* Retour en douceur au coin droit avant de se recoucher. */
+.pixel-cat.returning {
+  animation: none;
+  transition: left 0.7s ease-in-out;
+  transform: scaleX(-1);
+}
+
+/* Cycle de marche : les diagonales de pattes alternent. */
+.pixel-cat.walking .leg-fl,
+.pixel-cat.walking .leg-br {
+  animation: cat-legs-a 0.6s steps(1, end) infinite;
+}
+
+.pixel-cat.walking .leg-fr,
+.pixel-cat.walking .leg-bl {
+  animation: cat-legs-b 0.6s steps(1, end) infinite;
+}
+
+@keyframes cat-legs-a {
+  0% { transform: translateX(2px); }
+  50% { transform: translateX(-2px); }
+}
+
+@keyframes cat-legs-b {
+  0% { transform: translateX(-2px); }
+  50% { transform: translateX(2px); }
+}
+
+/* Queue qui gigote, rotation autour de sa base. */
+.pixel-cat.walking .tail {
+  transform-box: fill-box;
+  transform-origin: 0% 100%;
+  animation: cat-tail-wag-side 0.7s ease-in-out infinite alternate;
+}
+
+@keyframes cat-tail-wag-side {
+  from { transform: rotate(-10deg); }
+  to { transform: rotate(12deg); }
+}
+
+/* --- Activités tirées au sort à chaque mission --- */
+
+/* Course : pattes rapides, corps qui rebondit, patrouille plus rapide. */
+.pixel-cat.walking.act-course { animation-duration: 4.5s; }
+.pixel-cat.walking.act-course .leg-fl,
+.pixel-cat.walking.act-course .leg-fr,
+.pixel-cat.walking.act-course .leg-bl,
+.pixel-cat.walking.act-course .leg-br { animation-duration: 0.3s; }
+.pixel-cat.walking.act-course .pixel-cat-svg { animation: cat-body-bob 0.3s ease-in-out infinite alternate; }
+
+@keyframes cat-body-bob {
+  from { transform: translateY(0); }
+  to { transform: translateY(-2px); }
+}
+
+/* Saute : petits bonds pendant la marche. */
+.pixel-cat.walking.act-saute .pixel-cat-svg { animation: cat-hop 0.45s ease-in-out infinite alternate; }
+
+@keyframes cat-hop {
+  from { transform: translateY(0); }
+  to { transform: translateY(-5px); }
+}
+
+/* Creuse : tête baissée, pattes avant qui grattent le sol. */
+.pixel-cat.walking.act-creuse .head { transform: translateY(2px); }
+.pixel-cat.walking.act-creuse .leg-fl { animation: cat-dig-a 0.25s steps(2, end) infinite; }
+.pixel-cat.walking.act-creuse .leg-fr { animation: cat-dig-b 0.25s steps(2, end) infinite; }
+.pixel-cat.walking.act-creuse .leg-bl,
+.pixel-cat.walking.act-creuse .leg-br { animation: none; }
+
+@keyframes cat-dig-a {
+  0% { transform: translate(-2px, -1px); }
+  50% { transform: translate(2px, 1px); }
+}
+
+@keyframes cat-dig-b {
+  0% { transform: translate(2px, 1px); }
+  50% { transform: translate(-2px, -1px); }
+}
+
+/* Souris : le chat court après une souris qui file devant lui. */
+.pixel-cat.walking.act-souris { animation-duration: 5s; }
+.pixel-cat.walking.act-souris .leg-fl,
+.pixel-cat.walking.act-souris .leg-fr,
+.pixel-cat.walking.act-souris .leg-bl,
+.pixel-cat.walking.act-souris .leg-br { animation-duration: 0.3s; }
+
+/* Papillon : le chat lève la tête pour suivre le papillon. */
+.pixel-cat.walking.act-papillon .head { transform: translateY(-1px); }
+
+/* Balle : le chat bondit après sa balle. */
+.pixel-cat.walking.act-balle .pixel-cat-svg { animation: cat-hop 0.5s ease-in-out infinite alternate; }
+
+/* Fier : queue dressée qui fouette, tête haute, marche lente. */
+.pixel-cat.walking.act-fier { animation-duration: 9s; }
+.pixel-cat.walking.act-fier .head { transform: translateY(-1px); }
+.pixel-cat.walking.act-fier .tail {
+  animation: cat-tail-proud 0.35s ease-in-out infinite alternate;
+}
+.pixel-cat.walking.act-fier .leg-fl,
+.pixel-cat.walking.act-fier .leg-fr,
+.pixel-cat.walking.act-fier .leg-bl,
+.pixel-cat.walking.act-fier .leg-br { animation-duration: 0.9s; }
+
+@keyframes cat-tail-proud {
+  from { transform: rotate(-40deg); }
+  to { transform: rotate(-25deg); }
+}
+
+/* Rampe : corps baissé, queue basse, pas feutrés. */
+.pixel-cat.walking.act-rampe { animation-duration: 10s; }
+.pixel-cat.walking.act-rampe .pixel-cat-svg {
+  transform: translateY(4px) scaleY(0.8);
+  transform-origin: 50% 100%;
+}
+.pixel-cat.walking.act-rampe .tail { transform: rotate(25deg); animation: none; }
+.pixel-cat.walking.act-rampe .leg-fl,
+.pixel-cat.walking.act-rampe .leg-fr,
+.pixel-cat.walking.act-rampe .leg-bl,
+.pixel-cat.walking.act-rampe .leg-br { animation-duration: 0.9s; }
+
+/* Somnambule : il marche en dormant, les Z flottent au-dessus de lui. */
+.pixel-cat.walking.act-somnambule { animation-duration: 10s; }
+.pixel-cat.walking.act-somnambule .cat-z {
+  opacity: 1;
+  animation: cat-z 1.8s ease-in-out infinite;
+}
+.pixel-cat.walking.act-somnambule .leg-fl,
+.pixel-cat.walking.act-somnambule .leg-fr,
+.pixel-cat.walking.act-somnambule .leg-bl,
+.pixel-cat.walking.act-somnambule .leg-br { animation-duration: 0.9s; }
+
+/* Accessoires des activités (enfants du chat, suivent ses déplacements). */
+.cat-prop {
+  position: absolute;
+  pointer-events: none;
+  color: var(--text-secondary);
+  z-index: 1;
+}
+
+.cat-prop-svg { display: block; }
+
+/* Souris : file devant le chat en zigzaguant. */
+.prop-souris {
+  left: -26px;
+  bottom: 4px;
+  animation: prop-mouse-flee 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes prop-mouse-flee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-10px); }
+}
+
+/* Papillon : vole au-dessus de la tête en papillonnant. */
+.prop-papillon {
+  left: 2px;
+  bottom: 30px;
+  animation: prop-butterfly 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes prop-butterfly {
+  from { transform: translate(0, 0) rotate(-8deg); }
+  to { transform: translate(6px, -6px) rotate(8deg); }
+}
+
+/* Balle : rebondit devant le chat. */
+.prop-balle {
+  left: -18px;
+  bottom: 2px;
+  animation: prop-ball-bounce 0.5s ease-in-out infinite alternate;
+}
+
+@keyframes prop-ball-bounce {
+  from { transform: translateY(0); }
+  to { transform: translateY(-10px); }
+}
+
+/* Tête levée pendant la frappe : petit balancement d'attention. */
+.pixel-cat.attentive {
+  animation: cat-alert-bob 1.6s ease-in-out infinite;
+}
+
+@keyframes cat-alert-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+
+/* Décor pixel art qui défile derrière le chat pendant le travail. */
+.cat-scenery {
+  position: absolute;
+  top: -30px;
+  left: 0;
+  right: 0;
+  height: 36px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
+  color: var(--text-secondary);
+}
+
+.cat-scenery[hidden] {
+  display: none;
+}
+
+.scenery-item {
+  position: absolute;
+  bottom: 2px;
+  animation-name: scenery-pass;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@keyframes scenery-pass {
+  from { left: 100%; }
+  to { left: -20%; }
+}
+
+.scenery-svg {
+  display: block;
+}
+
+/* Battement d'ailes de l'oiseau : deux positions en alternance. */
+.scenery-wing-up {
+  animation: scenery-flap-a 0.4s steps(1, end) infinite;
+}
+
+.scenery-wing-down {
+  opacity: 0;
+  animation: scenery-flap-b 0.4s steps(1, end) infinite;
+}
+
+@keyframes scenery-flap-a {
+  0% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+@keyframes scenery-flap-b {
+  0% { opacity: 0; }
+  50% { opacity: 1; }
 }
 
 .pixel-cat.sleeping {
@@ -1903,21 +2118,6 @@ body {
   animation: cat-z 1.8s 0.3s ease-in-out infinite;
 }
 
-.chat-container[hidden] .pixel-cat,
-.chat-container[hidden] .pixel-cat * {
-  animation-play-state: paused;
-}
-
-@keyframes cat-paw-tap {
-  from { transform: translateY(0); }
-  to { transform: translateY(-1px); }
-}
-
-@keyframes cat-tail-wag {
-  from { transform: translateX(0); }
-  to { transform: translateX(-1px); }
-}
-
 @keyframes cat-z {
   0%, 100% { transform: translateY(0); opacity: 0.45; }
   50% { transform: translateY(-1.5px); opacity: 1; }
@@ -1928,25 +2128,82 @@ body {
     animation: none;
   }
 
-  .pixel-cat.walking .cat-paw,
-  .pixel-cat.walking .cat-tail,
   .pixel-cat.sleeping .cat-z {
     animation: none;
   }
-}
 
-/* Chat blanc de saisie : contour sombre sur thème clair pour rester visible
-   (corps blanc sinon confondu avec le fond crème). Désactivé sur thème sombre. */
-.input-cat-img {
-  filter: drop-shadow(1px 0 0 rgba(23, 23, 30, 0.6)) drop-shadow(-1px 0 0 rgba(23, 23, 30, 0.6)) drop-shadow(0 1px 0 rgba(23, 23, 30, 0.6)) drop-shadow(0 -1px 0 rgba(23, 23, 30, 0.6));
-}
+  .pixel-cat.walking .leg-fl,
+  .pixel-cat.walking .leg-fr,
+  .pixel-cat.walking .leg-bl,
+  .pixel-cat.walking .leg-br,
+  .pixel-cat.walking .tail,
+  .pixel-cat.walking .pixel-cat-svg,
+  .cat-prop {
+    animation: none;
+  }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .input-cat-img {
-    filter: none;
+  .pixel-cat.walking {
+    animation: none;
+  }
+
+  .pixel-cat.attentive {
+    animation: none;
+  }
+
+  .scenery-item {
+    animation: none;
+  }
+
+  .cat-scenery {
+    display: none;
   }
 }
 
-:root[data-theme="dark"] .input-cat-img {
-  filter: none;
+/* Plan numéroté de l'agent : checklist qui se coche étape par étape */
+.agent-plan {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--bg-primary);
+}
+
+.agent-plan-title {
+  margin-bottom: 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.agent-plan-list {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+  counter-reset: agent-step;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agent-plan-step {
+  counter-increment: agent-step;
+  display: flex;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.agent-plan-step::before {
+  content: counter(agent-step) '. ';
+  color: var(--text-muted);
+}
+
+.agent-plan-step.done {
+  color: var(--text-muted);
+}
+
+.agent-plan-step.done::before {
+  content: '✓ ';
+  color: var(--success-color);
 }

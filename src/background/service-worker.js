@@ -5,7 +5,8 @@
  */
 
 import { sendLocal, resetLocal, stopLocal } from './local-engine.js';
-import { runBrowserTask, configureLiveTools } from './browser-agent.js';
+import { runBrowserTask, configureLiveTools, groupLiveTabs } from './browser-agent.js';
+import { formatPageContext } from '../shared/page-context.js';
 import { startWorkIndicator, stopWorkIndicator, stopAllWorkIndicators } from './work-indicator.js';
 import {
   createWorkflow,
@@ -16,6 +17,7 @@ import {
   matchWorkflowShortcut,
 } from '../shared/workflows.js';
 import { isHighRiskAction, classifyActionTarget } from '../shared/action-policy.js';
+import { checkConnection } from '../shared/connection.js';
 import { getAdminPolicies } from '../shared/admin-policies.js';
 import { SENSITIVE_SITES } from '../shared/sensitive-sites.js';
 import {
@@ -26,6 +28,7 @@ import {
   clearSitePermissions,
 } from '../shared/site-access.js';
 import { createPermissionBroker } from '../shared/permission-broker.js';
+import { ensureAssignment } from '../shared/tab-groups.js';
 import {
   createSchedule,
   alarmName,
@@ -88,25 +91,11 @@ async function getSettings() {
 }
 
 /**
- * Vérifie si l'API key est valide
+ * Vérifie si l'API key est valide (délègue à checkConnection, qui détaille le statut)
  */
 async function validateApiKey(apiKey) {
-  if (!apiKey) return false;
-  
-  try {
-    const response = await fetch(`${MISTRAL_API_URL}/models`, {
-      method: 'GET',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json'
-      }
-    });
-    
-    return response.ok;
-  } catch (e) {
-    console.error('Error validating API key:', e);
-    return false;
-  }
+  const result = await checkConnection(apiKey);
+  return result.status === 'ok';
 }
 
 // ============================================
@@ -119,7 +108,33 @@ const permissionBroker = createPermissionBroker({ timeoutMs: 60000 });
 
 function requestUserPermission(request) {
   if (!chatPort) return Promise.resolve({ approved: false, reason: 'disconnect' });
-  return permissionBroker.request(chatPort, request);
+  // Une question utilisateur (carte à choix) attend plus longtemps qu'une permission.
+  const timeoutMs = request?.kind === 'question' ? 300000 : undefined;
+  return permissionBroker.request(chatPort, request, timeoutMs);
+}
+
+// Groupe d'onglets coloré par conversation : chaque discussion a sa couleur
+// (orange, jaune, rouge…), mémorisée en session avec l'id de son groupe.
+export async function conversationTabGroup(message) {
+  const key = String(message?.conversationId ?? 'default');
+  const stored = await chrome.storage.session.get('vibeConversationGroups');
+  const { map, assignment, created } = ensureAssignment(stored.vibeConversationGroups ?? {}, key);
+  if (created) await chrome.storage.session.set({ vibeConversationGroups: map });
+  return { key, color: assignment.color, groupId: assignment.groupId ?? null };
+}
+
+export async function rememberGroupId(key, groupId) {
+  const stored = await chrome.storage.session.get('vibeConversationGroups');
+  const map = stored.vibeConversationGroups ?? {};
+  if (!map[key]) return;
+  map[key] = { ...map[key], groupId };
+  await chrome.storage.session.set({ vibeConversationGroups: map });
+}
+
+/** Onglet actif au moment de l'envoi : l'onglet de départ de la discussion. */
+export async function activeSourceTabId() {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  return tab?.id ?? null;
 }
 
 /**
@@ -1080,7 +1095,9 @@ restoreAlarms().catch(() => {});
  * Gère les messages des différentes parties de l'extension
  */
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  const tabId = sender.tab?.id;
+  // sender.tab n'existe que pour les content scripts : les pages d'extension
+  // (sidebar, options) passent l'onglet visé dans request.tabId.
+  const tabId = sender.tab?.id ?? request.tabId;
   
   (async () => {
     try {
@@ -1207,6 +1224,15 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
           const isValidKey = await validateApiKey(request.apiKey);
           sendResponse({ success: true, valid: isValidKey });
           break;
+
+        case 'CHECK_CONNECTION': {
+          // Clé fournie explicitement (formulaire Options) ou clé enregistrée
+          const key = typeof request.apiKey === 'string'
+            ? request.apiKey
+            : (await getSettings()).apiKey;
+          sendResponse(await checkConnection(key));
+          break;
+        }
           
         // F8: Mémoire
         case 'SAVE_PROFILE':
@@ -1470,6 +1496,19 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 // Gestion du port de chat (F1)
 // ============================================
 
+// Construit la tâche envoyée au moteur API : page active automatique,
+// documents joints, puis question de l'utilisateur.
+export function buildTaskWithContext(content, documents = [], pageContext = null) {
+  const blocks = [
+    formatPageContext(pageContext),
+    (Array.isArray(documents) ? documents : [])
+      .map((d) => `--- Document : ${d.name} ---\n${d.text}`)
+      .join('\n\n'),
+  ].filter(Boolean);
+  const prefix = blocks.join('\n\n');
+  return prefix ? `${prefix}\n\n${content}` : content;
+}
+
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name === 'chat') {
     chatPort = port;
@@ -1488,21 +1527,36 @@ chrome.runtime.onConnect.addListener((port) => {
           case 'MESSAGE': {
             const generation = ++agentGeneration;
             agentStop = false;
+            // Groupe d'onglets coloré par conversation (onglet de départ inclus)
+            const tabGroup = await conversationTabGroup(message);
+            const sourceTabId = await activeSourceTabId();
             // Moteur local (prototype) : pas de clé API, la réponse vient de Vibe via l'hôte natif
             const { engine } = await chrome.storage.local.get('engine');
             if (stopPendingAgentMessage(port, generation)) break;
             if (engine === 'local') {
-              configureLiveTools({ requestPermission: requestUserPermission, originalTask: message.content });
+              configureLiveTools({
+                requestPermission: requestUserPermission,
+                originalTask: message.content,
+                tabGroup,
+                sourceTabId,
+                onGroupId: (groupId) => rememberGroupId(tabGroup.key, groupId),
+              });
               sendLocal(message.content, {
                 conversationId: message.conversationId ?? null,
                 history: message.history ?? [],
                 documents: message.documents ?? [],
+                pageContext: message.context ?? null,
+                mode: message.mode ?? null,
                 onChunk: (chunk) => postAgentMessage(port, generation, { type: 'CHUNK', chunk }),
                 onDone: (full) => {
-                  stopAllWorkIndicators().then(() => postAgentMessage(port, generation, { type: 'COMPLETE', response: full }));
+                  void groupLiveTabs().catch(() => {}).finally(() => {
+                    stopAllWorkIndicators().then(() => postAgentMessage(port, generation, { type: 'COMPLETE', response: full }));
+                  });
                 },
                 onError: (e) => {
-                  stopAllWorkIndicators().then(() => postAgentMessage(port, generation, { type: 'ERROR', error: e.message }));
+                  void groupLiveTabs().catch(() => {}).finally(() => {
+                    stopAllWorkIndicators().then(() => postAgentMessage(port, generation, { type: 'ERROR', error: e.message }));
+                  });
                 },
               });
               break;
@@ -1516,20 +1570,25 @@ chrome.runtime.onConnect.addListener((port) => {
             }
             const abort = new AbortController();
             agentAbort = abort;
-            // Documents de contexte joints au message (texte uniquement)
-            const docs = (message.documents ?? []).map(d => `--- Document : ${d.name} ---\n${d.text}`).join('\n\n');
             runBrowserTask({
-              task: docs ? `${docs}\n\n${message.content}` : message.content,
+              task: buildTaskWithContext(message.content, message.documents, message.context),
               history: message.history ?? [],
               apiKey,
               model: message.model || AGENT_MODEL,
-              allowTools: message.mode !== 'question',
+              allowTools: true,
+              mode: message.mode ?? null,
+              tabGroup,
+              sourceTabId,
+              onGroupId: (groupId) => rememberGroupId(tabGroup.key, groupId),
               emit: (text) => postAgentMessage(port, generation, { type: 'CHUNK', chunk: text + '\n' }),
               shouldStop: () => agentStop,
               signal: abort.signal,
               requestPermission: requestUserPermission,
               // F11 : enregistrement des actions rejouables pendant un workflow
               onRecord: (step) => { if (recordingDraft && step) recordingDraft.steps.push(step); },
+              // Plan numéroté : transmis au panneau pour la checklist
+              onPlan: (items) => postAgentMessage(port, generation, { type: 'PLAN', items }),
+              onPlanStep: (index) => postAgentMessage(port, generation, { type: 'PLAN_STEP', index }),
             })
               .then((final) => postAgentMessage(port, generation, { type: 'COMPLETE', response: final }))
               .catch((e) => postAgentMessage(port, generation, { type: 'ERROR', error: e.message }))
@@ -1541,6 +1600,7 @@ chrome.runtime.onConnect.addListener((port) => {
             agentStop = true;
             agentAbort?.abort();
             stopLocal();
+            void groupLiveTabs().catch(() => {});
             permissionBroker.disconnect(port);
             void stopAllWorkIndicators();
             break;

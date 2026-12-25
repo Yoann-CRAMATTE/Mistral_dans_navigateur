@@ -19,7 +19,25 @@ function createElement(id) {
     clientHeight: 200,
     options: [],
     handlers,
-    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    classList: {
+      add(...cls) {
+        const current = (element.className || '').split(/\s+/).filter(Boolean);
+        element.className = [...new Set([...current, ...cls])].join(' ');
+      },
+      remove(...cls) {
+        element.className = (element.className || '').split(/\s+/).filter((c) => c && !cls.includes(c)).join(' ');
+      },
+      toggle(cls, force) {
+        const has = (element.className || '').split(/\s+/).includes(cls);
+        const next = force === undefined ? !has : Boolean(force);
+        if (next && !has) this.add(cls);
+        if (!next && has) this.remove(cls);
+        return next;
+      },
+      contains(cls) {
+        return (element.className || '').split(/\s+/).includes(cls);
+      },
+    },
     addEventListener(type, handler) {
       (handlers[type] ||= []).push(handler);
     },
@@ -36,6 +54,14 @@ function createElement(id) {
     appendChild(child) {
       this.children.push(child);
       child.parentElement = this;
+    },
+    remove() {
+      if (this.parentElement) {
+        const siblings = this.parentElement.children;
+        const index = siblings.indexOf(this);
+        if (index >= 0) siblings.splice(index, 1);
+      }
+      this.parentElement = null;
     },
     append() {},
     querySelector() { return null; },
@@ -471,40 +497,34 @@ describe('Sidebar - chat pixel', () => {
     };
   }
 
-  it('déplace le même chat, le fait dormir puis le masque', () => {
-    const { context } = loadSidebar();
-    assert.strictEqual(typeof context.movePixelCat, 'function');
+  it('perche le même chat sur la case de saisie, le fait marcher puis dormir', () => {
+    const { context, getElement } = loadSidebar();
+    assert.strictEqual(typeof context.hostPixelCatOnInput, 'function');
+    assert.strictEqual(typeof context.updatePixelCatState, 'function');
     assert.strictEqual(typeof context.sleepPixelCat, 'function');
-    assert.strictEqual(typeof context.hidePixelCat, 'function');
-    const first = createCatMessage();
-    const second = createCatMessage();
 
-    const cat = context.movePixelCat(first.message);
-    assert.strictEqual(cat.className, 'pixel-cat walking');
+    const cat = context.hostPixelCatOnInput();
+    const container = getElement('inputContainer');
+    assert.ok(container.children.includes(cat), 'le chat doit être dans le conteneur de saisie');
+    assert.strictEqual(cat.hidden, false);
+
+    vm.runInContext('isWaitingForResponse = true', context);
+    context.updatePixelCatState();
+    assert.match(cat.className, /^pixel-cat walking/);
     assert.match(cat.innerHTML, /pixel-cat-svg/);
-    assert.match(cat.innerHTML, /cat-z/);
     assert.match(cat.innerHTML, /data-eyes="open"/);
-    assert.strictEqual(first.message.classList.contains('cat-host'), true);
 
-    context.sleepPixelCat();
+    vm.runInContext('isWaitingForResponse = false', context);
+    context.updatePixelCatState();
     assert.strictEqual(cat.className, 'pixel-cat sleeping');
     assert.match(cat.innerHTML, /data-eyes="closed"/);
 
-    const moved = context.movePixelCat(second.message);
-    assert.strictEqual(moved, cat);
-    assert.strictEqual(cat.className, 'pixel-cat walking');
-    assert.match(cat.innerHTML, /data-eyes="open"/);
-    assert.strictEqual(first.text.children.length, 0);
-    assert.strictEqual(second.text.children.length, 1);
-    assert.strictEqual(first.message.classList.contains('cat-host'), false);
-    assert.strictEqual(second.message.classList.contains('cat-host'), true);
-
-    context.hidePixelCat();
-    assert.strictEqual(cat.hidden, true);
+    context.updatePixelCatState();
+    assert.strictEqual(container.children.filter((c) => c === cat).length, 1, 'pas de duplication du chat');
   });
 
-  it('accroche le chat à la bulle pendant l’attente puis le couche à la fin', () => {
-    const { context } = loadSidebar();
+  it('fait marcher le chat sur la case pendant l’attente puis le couche à la fin', () => {
+    const { context, getElement } = loadSidebar();
     const assistant = createCatMessage();
     context.assistant = assistant.message;
     vm.runInContext(`
@@ -512,12 +532,21 @@ describe('Sidebar - chat pixel', () => {
       scrollToBottom = () => {};
       elements.chatMessages.querySelector = () => assistant;
       elements.chatMessages.querySelectorAll = () => [assistant];
+      isWaitingForResponse = true;
     `, context);
 
     context.showPendingReply();
-    const cat = assistant.text.children.find((child) => child.className === 'pixel-cat walking');
-    assert.ok(cat, 'le chat doit être accroché à la bulle pendant l’attente');
+    const container = getElement('inputContainer');
+    const cat = container.children.find((c) => String(c.className).startsWith('pixel-cat'));
+    assert.ok(cat, 'le chat doit être sur la case de saisie pendant l’attente');
+    assert.match(cat.className, /^pixel-cat walking/);
+    assert.strictEqual(
+      assistant.text.children.some((c) => String(c.className).startsWith('pixel-cat')),
+      false,
+      'le chat ne perchera plus sur la bulle'
+    );
 
+    vm.runInContext('isWaitingForResponse = false', context);
     context.updateLoadingIndicator(false);
     assert.strictEqual(cat.className, 'pixel-cat sleeping');
   });
@@ -526,16 +555,16 @@ describe('Sidebar - chat pixel', () => {
     const css = readFileSync(new URL('../src/sidebar/sidebar.css', import.meta.url), 'utf8');
     assert.match(css, /\.message\.assistant \.message-text\s*\{[^}]*background:\s*var\(--bg-secondary\)/s);
     assert.match(css, /\.message\.assistant \.message-text\s*\{[^}]*position:\s*relative/s);
-    assert.match(css, /@keyframes cat-paw-tap/);
-    assert.match(css, /@keyframes cat-tail-wag/);
-    assert.match(css, /\.pixel-cat\.walking \.cat-paw\s*\{[^}]*animation:/s);
-    assert.match(css, /\.pixel-cat\.walking \.cat-tail\s*\{[^}]*animation:/s);
+    assert.match(css, /@keyframes cat-legs-a/);
+    assert.match(css, /@keyframes cat-legs-b/);
+    assert.match(css, /@keyframes cat-tail-wag-side/);
+    assert.match(css, /\.pixel-cat\.walking \.leg-fl[^{]*\{[^}]*animation:/s);
     assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.pixel-cat/);
   });
 
   it('utilise la couleur du thème pour les parties sombres du chat', () => {
     const css = readFileSync(new URL('../src/sidebar/sidebar.css', import.meta.url), 'utf8');
-    const svg = sidebarSource.match(/const PIXEL_CAT_SVG = `([\s\S]*?)`;/)?.[1] || '';
+    const svg = sidebarSource.match(/const PIXEL_CAT_WALK_SVG = `([\s\S]*?)`;/)?.[1] || '';
     assert.doesNotMatch(svg, /#17171E/i);
     assert.match(svg, /fill="currentColor"/);
     assert.match(css, /\.pixel-cat-svg\s*\{[^}]*color:\s*var\(--text-primary\)/s);
@@ -610,60 +639,226 @@ describe('Sidebar - réponse arrêtée', () => {
   });
 });
 
-describe('Sidebar - chat de la zone de saisie', () => {
-  function findInputCat(getElement) {
+describe('Sidebar - chat noir sur la case de saisie', () => {
+  function findPixelCat(getElement) {
     const container = getElement('inputContainer');
-    return container.children.find((c) => String(c.className).startsWith('input-cat'));
+    return container.children.find((c) => String(c.className).startsWith('pixel-cat'));
   }
 
-  function catPart(cat, cls) {
-    return cat.children.find((c) => String(c.className).includes(cls));
-  }
-
-  it('affiche le chat blanc animé éveillé au focus, immobile avec des Z endormi au blur', () => {
+  it('installe le chat noir endormi sur la case dès l’initialisation', () => {
     const { context, getElement } = loadSidebar();
     context.setupEventListeners();
-    const cat = findInputCat(getElement);
-    assert.ok(cat, 'le chat de saisie doit être créé dans le conteneur de saisie');
-    assert.strictEqual(cat.className, 'input-cat asleep');
-    const gif = catPart(cat, 'input-cat-gif');
-    const still = catPart(cat, 'input-cat-still');
-    const zs = catPart(cat, 'input-cat-zs');
-    assert.ok(gif && still && zs, 'le chat doit avoir un GIF animé, une image fixe et des Z');
-    assert.match(gif.src, /cat-sitting-white\.gif/);
-    assert.match(still.src, /cat-sitting-white-still\.png/);
-    assert.strictEqual(gif.hidden, true, 'GIF masqué quand endormi');
-    assert.strictEqual(still.hidden, false, 'image fixe visible quand endormi');
-    assert.strictEqual(zs.hidden, false, 'Z visibles quand endormi');
-    assert.doesNotMatch(zs.innerHTML, />\s*[Zz]\s*</, 'pas de nœuds texte Z (pollution innerText)');
-
-    getElement('messageInput').dispatch('focus');
-    assert.strictEqual(cat.className, 'input-cat awake');
-    assert.strictEqual(gif.hidden, false, 'GIF animé visible éveillé');
-    assert.strictEqual(still.hidden, true);
-    assert.strictEqual(zs.hidden, true);
-
-    getElement('messageInput').dispatch('input');
-    assert.strictEqual(cat.className, 'input-cat awake');
-
-    getElement('messageInput').dispatch('blur');
-    assert.strictEqual(cat.className, 'input-cat asleep');
-    assert.strictEqual(gif.hidden, true);
-    assert.strictEqual(still.hidden, false);
-    assert.strictEqual(zs.hidden, false);
+    const cat = findPixelCat(getElement);
+    assert.ok(cat, 'le chat noir doit être créé dans le conteneur de saisie');
+    assert.strictEqual(cat.className, 'pixel-cat sleeping');
+    assert.match(cat.innerHTML, /data-eyes="closed"/);
   });
 
-  it('dessine le chat blanc posé à droite de l’encadré, sans barre de séparation', () => {
+  it('marche quand l’agent travaille et se rendort à la fin', () => {
+    const { context, getElement } = loadSidebar();
+    context.setupEventListeners();
+    const cat = findPixelCat(getElement);
+
+    vm.runInContext('isWaitingForResponse = true', context);
+    context.updatePixelCatState();
+    assert.match(cat.className, /^pixel-cat walking/);
+    assert.match(cat.innerHTML, /data-eyes="open"/);
+
+    vm.runInContext('isWaitingForResponse = false', context);
+    context.updatePixelCatState();
+    assert.strictEqual(cat.className, 'pixel-cat sleeping');
+    assert.match(cat.innerHTML, /data-eyes="closed"/);
+  });
+
+  it('dessine le chat noir perché à droite de la case, sans chat blanc', () => {
     const css = readFileSync(new URL('../src/sidebar/sidebar.css', import.meta.url), 'utf8');
     assert.match(css, /\.chat-input-container\s*\{[^}]*position:\s*relative/s);
     assert.match(css, /\.chat-input-container\s*\{[^}]*border-top:\s*none/s);
     assert.match(css, /\.input-wrapper\s*\{[^}]*position:\s*relative/s);
-    assert.match(css, /\.input-cat\s*\{[^}]*position:\s*absolute/s);
-    assert.match(css, /\.input-cat\s*\{[^}]*right:\s*\d+px/s, 'chat posé à droite');
-    assert.match(css, /\.input-cat-img\s*\{[^}]*image-rendering:\s*pixelated/s);
-    assert.match(css, /\.input-cat-img\s*\{[^}]*filter:\s*drop-shadow/s, 'contour du chat blanc sur thème clair');
-    assert.match(css, /\.input-cat-img\[hidden\]\s*\{[^}]*display:\s*none/s);
+    assert.match(css, /\.pixel-cat\s*\{[^}]*position:\s*absolute/s);
+    assert.match(css, /\.pixel-cat\s*\{[^}]*top:\s*-\d+px/s, 'chat perché au-dessus du bord');
+    assert.match(css, /\.pixel-cat\s*\{[^}]*left:\s*calc/s, 'chat posé au coin droit via left');
     assert.match(css, /\.response-timer\[hidden\]\s*\{[^}]*display:\s*none/s);
+    assert.doesNotMatch(css, /\.input-cat/, 'plus aucun style du chat blanc');
+    assert.doesNotMatch(css, /cat-host/, 'plus de classe cat-host sur les bulles');
+    assert.doesNotMatch(sidebarSource, /cat-sitting-white/, 'plus aucune référence au chat blanc');
+    assert.doesNotMatch(sidebarSource, /input-cat/, 'plus aucun code du chat blanc');
+  });
+});
+
+describe('Sidebar - chat noir : patrouille, décor et tête levée', () => {
+  function findCat(getElement) {
+    const container = getElement('inputContainer');
+    return container.children.find((c) => String(c.className).startsWith('pixel-cat'));
+  }
+
+  function findScenery(getElement) {
+    const container = getElement('inputContainer');
+    return container.children.find((c) => String(c.className).startsWith('cat-scenery'));
+  }
+
+  it('lève la tête pendant la frappe puis se rendort au repos', async () => {
+    const { context, getElement } = loadSidebar();
+    context.setupEventListeners();
+    vm.runInContext('catIdleMs = 30', context);
+    const input = getElement('messageInput');
+    input.value = 'Bonjour';
+    input.dispatch('input');
+    const cat = findCat(getElement);
+    assert.strictEqual(cat.className, 'pixel-cat attentive');
+    assert.match(cat.innerHTML, /data-head="up"/);
+    assert.match(cat.innerHTML, /data-eyes="open"/);
+
+    input.value = '';
+    input.dispatch('input');
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    assert.strictEqual(cat.className, 'pixel-cat sleeping');
+  });
+
+  it('se rendort immédiatement au blur', () => {
+    const { context, getElement } = loadSidebar();
+    context.setupEventListeners();
+    const input = getElement('messageInput');
+    input.value = 'Bonjour';
+    input.dispatch('input');
+    const cat = findCat(getElement);
+    assert.strictEqual(cat.className, 'pixel-cat attentive');
+    input.dispatch('blur');
+    assert.strictEqual(cat.className, 'pixel-cat sleeping');
+  });
+
+  it('reste attentif tant que le champ contient du texte', async () => {
+    const { context, getElement } = loadSidebar();
+    context.setupEventListeners();
+    vm.runInContext('catIdleMs = 30', context);
+    const input = getElement('messageInput');
+    input.value = 'Bonjour';
+    input.dispatch('input');
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    assert.strictEqual(findCat(getElement).className, 'pixel-cat attentive');
+  });
+
+  it('patrouille avec un décor tiré au sort pendant le travail, puis range tout à la fin', () => {
+    const { context, getElement } = loadSidebar();
+    context.setupEventListeners();
+    vm.runInContext('Math.random = () => 0.99', context);
+    vm.runInContext('isWaitingForResponse = true', context);
+    context.updatePixelCatState();
+    const cat = findCat(getElement);
+    assert.match(cat.className, /^pixel-cat walking/);
+    const scenery = findScenery(getElement);
+    assert.ok(scenery, 'le décor doit être créé');
+    assert.strictEqual(scenery.hidden, false);
+    assert.match(scenery.innerHTML, /scenery-flowers/, 'variante tirée au sort (0.99 → flowers)');
+
+    vm.runInContext('isWaitingForResponse = false', context);
+    context.updatePixelCatState();
+    assert.strictEqual(cat.className, 'pixel-cat sleeping');
+    assert.strictEqual(scenery.hidden, true, 'décor rangé à la fin');
+  });
+
+  it('ignore la frappe pendant que l’agent travaille', () => {
+    const { context, getElement } = loadSidebar();
+    context.setupEventListeners();
+    vm.runInContext('isWaitingForResponse = true', context);
+    context.updatePixelCatState();
+    getElement('messageInput').dispatch('input');
+    assert.match(findCat(getElement).className, /^pixel-cat walking/);
+  });
+
+  it('tire une activité au sort à chaque mission, avec accessoire si prévu', () => {
+    const { context, getElement } = loadSidebar();
+    context.setupEventListeners();
+    // 0.45 → index 4 → « souris » (activité avec accessoire).
+    vm.runInContext('Math.random = () => 0.45', context);
+    vm.runInContext('isWaitingForResponse = true', context);
+    context.updatePixelCatState();
+    const cat = findCat(getElement);
+    assert.match(cat.className, /act-souris/);
+    const prop = cat.children.find((c) => String(c.className).startsWith('cat-prop'));
+    assert.ok(prop, 'accessoire souris présent');
+    assert.match(prop.className, /prop-souris/);
+    assert.match(prop.innerHTML, /cat-prop-svg/);
+
+    // Nouvelle mission : activité re-tirée, ancien accessoire retiré.
+    vm.runInContext('isWaitingForResponse = false', context);
+    context.updatePixelCatState();
+    vm.runInContext('Math.random = () => 0.05', context); // index 0 → « marche »
+    vm.runInContext('isWaitingForResponse = true', context);
+    context.updatePixelCatState();
+    assert.match(cat.className, /act-marche/);
+    assert.doesNotMatch(cat.className, /act-souris/);
+    assert.strictEqual(
+      cat.children.some((c) => String(c.className).startsWith('cat-prop')),
+      false,
+      'accessoire de la mission précédente retiré'
+    );
+  });
+
+  it('dessine la patrouille, le décor et le mouvement réduit', () => {
+    const css = readFileSync(new URL('../src/sidebar/sidebar.css', import.meta.url), 'utf8');
+    assert.match(css, /@keyframes cat-patrol\s*\{\s*0%\s*\{[^}]*calc\(100% - 54px\)/s, 'patrouille qui part du coin droit');
+    assert.match(css, /@keyframes scenery-pass/);
+    assert.match(css, /\.cat-scenery\s*\{[^}]*overflow:\s*hidden/s);
+    assert.match(css, /\.pixel-cat\s*\{[^}]*left:\s*calc/s, 'position de repos au coin droit via left');
+    assert.match(css, /\.pixel-cat\.walking\.act-course/, 'activité course');
+    assert.match(css, /\.pixel-cat\.walking\.act-creuse/, 'activité creuse');
+    assert.match(css, /\.prop-souris/, 'accessoire souris');
+    assert.match(css, /\.pixel-cat\.returning\s*\{[^}]*transition:/s, 'retour en douceur');
+    const reduced = css.slice(css.lastIndexOf('@media (prefers-reduced-motion: reduce)'));
+    assert.match(reduced, /\.pixel-cat\.walking\s*\{[^}]*animation:\s*none/s);
+    assert.match(reduced, /\.scenery-item\s*\{[^}]*animation:\s*none/s);
+  });
+});
+
+describe('Sidebar - rendu markdown', () => {
+  it('convertit le gras et l’italique', () => {
+    const { context } = loadSidebar();
+    const html = context.applyMarkdown('**Gras** et *italique*');
+    assert.match(html, /<strong>Gras<\/strong>/);
+    assert.match(html, /<em>italique<\/em>/);
+  });
+
+  it('convertit un tableau markdown en tableau HTML', () => {
+    const { context } = loadSidebar();
+    const html = context.applyMarkdown('| Site | Prix |\n| --- | --- |\n| A | 10 € |\n| B | 20 € |');
+    assert.match(html, /<table class="md-table">/);
+    assert.match(html, /<th>Site<\/th>/);
+    assert.match(html, /<th>Prix<\/th>/);
+    assert.match(html, /<td>A<\/td>/);
+    assert.match(html, /<td>10 €<\/td>/);
+    assert.match(html, /<td>20 €<\/td>/);
+  });
+
+  it('garde le gras dans les cellules du tableau', () => {
+    const { context } = loadSidebar();
+    const html = context.applyMarkdown('| Site |\n| --- |\n| **123neus.fr** |');
+    assert.match(html, /<td><strong>123neus\.fr<\/strong><\/td>/);
+  });
+
+  it('ne touche pas au code en ligne', () => {
+    const { context } = loadSidebar();
+    const html = context.applyMarkdown('Utilise `**pas gras**` ici');
+    assert.match(html, /<code>\*\*pas gras\*\*<\/code>/);
+    assert.doesNotMatch(html, /<strong>/);
+  });
+
+  it('transforme les sauts de ligne en <br>', () => {
+    const { context } = loadSidebar();
+    assert.match(context.applyMarkdown('Bonjour\nmonde'), /Bonjour<br>monde/);
+  });
+
+  it('re-rend le message complet accumulé à la fin du streaming', () => {
+    assert.match(sidebarSource, /pendingRawText \+= chunk/);
+    assert.match(sidebarSource, /textDiv\.innerHTML = formatMessageContent\(raw\)/);
+    assert.match(sidebarSource, /agent-plan'\)\?\.outerHTML/, 'la checklist du plan est préservée');
+  });
+
+  it('dessine les tableaux markdown dans la bulle', () => {
+    const css = readFileSync(new URL('../src/sidebar/sidebar.css', import.meta.url), 'utf8');
+    assert.match(css, /\.md-table\s*\{[^}]*border-collapse:\s*collapse/s);
+    assert.match(css, /\.md-table th[^{]*\{/);
+    assert.match(css, /\.md-table td[^{]*\{/);
   });
 });
 
@@ -777,5 +972,229 @@ describe('Sidebar - menus mode et modèle', () => {
     assert.match(html, /id="modelBtn"/);
     assert.match(html, /id="modeSelect"[^>]*hidden/, 'select mode conservé mais masqué');
     assert.match(html, /id="modelSelect"[^>]*hidden/, 'select modèle conservé mais masqué');
+  });
+});
+
+describe('Sidebar - indicateur de connexion validé', () => {
+  function installStatusDom(getElement) {
+    const status = getElement('connectionStatus');
+    const dot = createElement('dot');
+    dot.className = 'status-dot';
+    const label = createElement('label');
+    label.className = 'status-text';
+    status.querySelector = (selector) => (
+      selector === '.status-dot' ? dot : selector === '.status-text' ? label : null
+    );
+    return { status, dot, label };
+  }
+
+  function mockConnectionResponse(context, handler) {
+    vm.runInContext(`
+      chrome.runtime.sendMessage = async (message) => {
+        if (message.type === 'GET_SETTINGS') return { settings: { apiKey: 'cle-test-1234' } };
+        if (message.type === 'CHECK_CONNECTION') return (${handler})(message);
+        return {};
+      };
+    `, context);
+  }
+
+  it('affiche « Connecté · N modèles » avec infobulle quand la clé est valide', async () => {
+    const { context, getElement } = loadSidebar();
+    const { status, dot, label } = installStatusDom(getElement);
+    mockConnectionResponse(context, '() => ({ status: "ok", count: 24, models: [] })');
+
+    await context.updateConnectionStatus();
+
+    assert.strictEqual(label.textContent, 'Connecté · 24 modèles');
+    assert.strictEqual(dot.classList.contains('disconnected'), false);
+    assert.strictEqual(dot.classList.contains('error'), false);
+    assert.match(status.title, /•••• 1234/, 'infobulle avec la clé masquée');
+  });
+
+  it('affiche « Clé invalide » en rouge quand Mistral refuse la clé', async () => {
+    const { context, getElement } = loadSidebar();
+    const { dot, label } = installStatusDom(getElement);
+    mockConnectionResponse(context, '() => ({ status: "invalid", httpStatus: 401 })');
+
+    await context.updateConnectionStatus();
+
+    assert.strictEqual(label.textContent, 'Clé invalide');
+    assert.strictEqual(dot.classList.contains('error'), true);
+  });
+
+  it('affiche « Non configuré » sans clé, avec le formulaire de saisie visible', async () => {
+    const { context, getElement } = loadSidebar();
+    const { dot, label } = installStatusDom(getElement);
+    vm.runInContext(`
+      chrome.runtime.sendMessage = async (message) => {
+        if (message.type === 'GET_SETTINGS') return { settings: {} };
+        return {};
+      };
+    `, context);
+
+    await context.updateConnectionStatus();
+
+    assert.strictEqual(label.textContent, 'Non configuré');
+    assert.strictEqual(dot.classList.contains('disconnected'), true);
+    assert.strictEqual(getElement('apiKeySetup').hidden, false);
+    assert.strictEqual(getElement('inputContainer').hidden, true);
+  });
+
+  it('affiche « Vérification impossible » sans bloquer sur une erreur réseau', async () => {
+    const { context, getElement } = loadSidebar();
+    const { label } = installStatusDom(getElement);
+    mockConnectionResponse(context, '() => ({ status: "error", error: "réseau coupé" })');
+
+    await context.updateConnectionStatus();
+
+    assert.strictEqual(label.textContent, 'Vérification impossible');
+    assert.strictEqual(getElement('inputContainer').hidden, false, 'la saisie reste utilisable');
+  });
+});
+
+describe('Sidebar - plan numéroté de l’agent', () => {
+  function fakeAssistantMessage(getElement) {
+    const chat = getElement('chatMessages');
+    const msg = createElement('msg');
+    msg.className = 'message assistant';
+    const textDiv = createElement('text');
+    textDiv.className = 'message-text';
+    msg.querySelector = (selector) => (selector === '.message-text' ? textDiv : null);
+    chat.querySelectorAll = (selector) => (selector === '.message.assistant' ? [msg] : []);
+    return { msg, textDiv };
+  }
+
+  function planSteps(textDiv) {
+    const plan = textDiv.children.find((c) => String(c.className).includes('agent-plan'));
+    const list = plan && plan.children.find((c) => String(c.className).includes('agent-plan-list'));
+    return list ? list.children : [];
+  }
+
+  it('affiche le plan en checklist dans la bulle en attente', () => {
+    const { context, getElement } = loadSidebar();
+    const { textDiv } = fakeAssistantMessage(getElement);
+
+    context.handleChatMessage({ type: 'PLAN', items: ['Ouvrir le site A', 'Lire le texte'] });
+
+    const steps = planSteps(textDiv);
+    assert.strictEqual(steps.length, 2, 'deux étapes affichées');
+    assert.strictEqual(steps[0].textContent, 'Ouvrir le site A');
+    assert.strictEqual(steps[1].textContent, 'Lire le texte');
+    assert.strictEqual(steps[0].classList.contains('done'), false, 'aucune étape cochée au départ');
+  });
+
+  it('coche les étapes au fur et à mesure des PLAN_STEP', () => {
+    const { context, getElement } = loadSidebar();
+    const { textDiv } = fakeAssistantMessage(getElement);
+    context.handleChatMessage({ type: 'PLAN', items: ['Étape A', 'Étape B', 'Étape C'] });
+    const steps = planSteps(textDiv);
+
+    context.handleChatMessage({ type: 'PLAN_STEP', index: 1 });
+    assert.strictEqual(steps[0].classList.contains('done'), true);
+    assert.strictEqual(steps[1].classList.contains('done'), false);
+
+    context.handleChatMessage({ type: 'PLAN_STEP', index: 3 });
+    assert.strictEqual(steps[2].classList.contains('done'), true);
+    assert.strictEqual(steps[1].classList.contains('done'), false);
+  });
+
+  it('ignore PLAN_STEP hors limites et PLAN sans bulle sans planter', () => {
+    const { context, getElement } = loadSidebar();
+    // Aucun message assistant : ne doit pas lever d’erreur
+    context.handleChatMessage({ type: 'PLAN', items: ['A', 'B'] });
+    context.handleChatMessage({ type: 'PLAN_STEP', index: 99 });
+
+    const { textDiv } = fakeAssistantMessage(getElement);
+    context.handleChatMessage({ type: 'PLAN', items: ['A', 'B'] });
+    context.handleChatMessage({ type: 'PLAN_STEP', index: 99 });
+
+    const steps = planSteps(textDiv);
+    assert.strictEqual(steps.length, 2);
+    assert.strictEqual(steps[0].classList.contains('done'), false, 'index hors limites ignoré');
+  });
+});
+
+describe('Sidebar - contexte de page automatique', () => {
+  function setupSend(context) {
+    context.sent = [];
+    vm.runInContext(`
+      chatPort = { postMessage: (message) => sent.push(message) };
+      appendMessage = () => {};
+      addQuestionActions = () => {};
+      resizeInput = () => {};
+      enableInput = () => {};
+      updateLoadingIndicator = () => {};
+      startResponseTimer = () => {};
+      elements.messageInput.value = 'Résume cette page';
+    `, context);
+  }
+
+  it('joint le contexte de la fenêtre active à chaque envoi, sans bouton', async () => {
+    const { context } = loadSidebar();
+    vm.runInContext(`
+      chrome.tabs.query = async () => [{ id: 7 }];
+      chrome.runtime.sendMessage = async (message) => {
+        if (message.type === 'GET_PAGE_CONTEXT') {
+          return { success: true, context: { title: 'Page test', url: 'https://ex.fr', text: 'Texte de la page', selection: '' } };
+        }
+        return {};
+      };
+    `, context);
+    setupSend(context);
+
+    await context.sendMessage();
+
+    assert.strictEqual(context.sent.length, 1);
+    assert.strictEqual(context.sent[0].type, 'MESSAGE');
+    assert.strictEqual(context.sent[0].context.title, 'Page test');
+    assert.strictEqual(context.sent[0].context.text, 'Texte de la page');
+  });
+
+  it('interroge l’onglet actif à chaque envoi (pas un onglet périmé)', async () => {
+    const { context } = loadSidebar();
+    vm.runInContext(`
+      globalThis.__queries = 0;
+      chrome.tabs.query = async () => { globalThis.__queries += 1; return [{ id: 7 }]; };
+      chrome.runtime.sendMessage = async () => ({ success: true, context: { title: 'P', url: 'u', text: 'T' } });
+    `, context);
+    setupSend(context);
+
+    await context.sendMessage();
+    vm.runInContext(`isWaitingForResponse = false; elements.messageInput.value = 'Autre question';`, context);
+    await context.sendMessage();
+
+    assert.strictEqual(context.__queries, 2, 'un query par envoi');
+  });
+
+  it('envoie sans contexte quand la page est illisible (site sensible, chrome://)', async () => {
+    const { context } = loadSidebar();
+    vm.runInContext(`
+      chrome.tabs.query = async () => [{ id: 7 }];
+      chrome.runtime.sendMessage = async () => ({ error: 'Site sensible - lecture désactivée' });
+    `, context);
+    setupSend(context);
+
+    await context.sendMessage();
+
+    assert.strictEqual(context.sent.length, 1);
+    assert.strictEqual(context.sent[0].context, null);
+  });
+
+  it('envoie sans contexte quand aucun onglet actif', async () => {
+    const { context } = loadSidebar();
+    vm.runInContext(`chrome.tabs.query = async () => [];`, context);
+    setupSend(context);
+
+    await context.sendMessage();
+
+    assert.strictEqual(context.sent.length, 1);
+    assert.strictEqual(context.sent[0].context, null);
+  });
+
+  it('le bouton manuel de contexte est supprimé (contexte automatique)', () => {
+    const html = readFileSync(new URL('../src/sidebar/sidebar.html', import.meta.url), 'utf8');
+    assert.doesNotMatch(html, /usePageBtn/, 'bouton retiré du HTML');
+    assert.doesNotMatch(sidebarSource, /usePageContext/, 'fonction manuelle retirée');
+    assert.doesNotMatch(sidebarSource, /context-indicator/, 'indicateur manuel retiré');
   });
 });

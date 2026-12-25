@@ -10,16 +10,26 @@
 let chatPort = null;
 let conversationHistory = [];
 let isWaitingForResponse = false;
+// Texte brut accumulé pendant le streaming (null hors réponse en cours),
+// pour re-rendre le markdown complet à la fin.
+let pendingRawText = null;
+// Chat noir : minuteur de rendormissement après la frappe, décor de patrouille.
+let catIdleMs = 2500;
+let catIdleTimer = null;
+let catScenery = null;
+let catGlideTimer = null;
+let catActivity = null;
+let catProp = null;
 let responseTimer = null;
 let pixelCat = null;
 let pixelCatHost = null;
 let pixelCatState = 'asleep';
 let currentTabId = null;
-let currentContext = null;
 let currentConversationId = null;
 // Documents de contexte joints aux messages : { name, text }
 let contextDocs = [];
 let currentPermissionId = null;
+let questionChoice = null;
 let autoScroll = true;
 const MAX_DOC_CHARS = 20000;
 
@@ -62,8 +72,36 @@ function openMicPermissionPage() {
   showErrorMessage("Le micro n'est pas autorisé. Un onglet s'est ouvert : cliquez sur « Autoriser le micro », puis réessayez la dictée.");
 }
 
-// Sans clé Mistral : reconnaissance vocale du navigateur (Google, via Chrome ou Brave)
+// Sans clé Mistral : reconnaissance vocale du navigateur (Google, via Chrome ou Brave).
+// Mode continu + résultats provisoires : les pauses ne coupent plus la dictée et le
+// texte s'affiche au fur et à mesure. Si le navigateur termine quand même la session
+// (silence long), on relance tant que l'utilisateur n'a pas appuyé sur le micro.
 let speechRec = null;
+let dictationActive = false;
+let dictationPrefix = '';
+let dictationCommitted = '';
+let dictationSessionFinals = '';
+let dictationInterim = '';
+
+function renderDictation() {
+  const parts = [dictationPrefix, dictationCommitted, dictationSessionFinals, dictationInterim]
+    .map((part) => part.trim())
+    .filter(Boolean);
+  elements.messageInput.value = parts.join(' ');
+  resizeInput();
+}
+
+/** Consolide l'acquis de la session en cours (finals + provisoire) avant relance ou arrêt. */
+function commitDictationSession() {
+  const acquired = [dictationSessionFinals.trim(), dictationInterim.trim()].filter(Boolean).join(' ');
+  if (acquired) {
+    dictationCommitted = [dictationCommitted.trim(), acquired].filter(Boolean).join(' ');
+  }
+  dictationSessionFinals = '';
+  dictationInterim = '';
+  renderDictation();
+}
+
 async function startBrowserDictation() {
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Rec) {
@@ -78,21 +116,50 @@ async function startBrowserDictation() {
   }
   const rec = new Rec();
   rec.lang = 'fr-FR';
-  rec.interimResults = false;
+  rec.continuous = true;
+  rec.interimResults = true;
   rec.maxAlternatives = 1;
+  dictationPrefix = elements.messageInput.value;
+  dictationCommitted = '';
+  dictationSessionFinals = '';
+  dictationInterim = '';
+  dictationActive = true;
   rec.onresult = (e) => {
-    const text = Array.from(e.results).map(r => r[0].transcript).join(' ');
-    if (text.trim()) insertDictatedText(text);
+    // Reconstruction complète de la session : idempotent, jamais de duplication.
+    let finals = '';
+    let interim = '';
+    for (let i = 0; i < e.results.length; i++) {
+      const result = e.results[i];
+      const transcript = (result[0]?.transcript ?? '').trim();
+      if (!transcript) continue;
+      if (result.isFinal) finals += (finals ? ' ' : '') + transcript;
+      else interim += (interim ? ' ' : '') + transcript;
+    }
+    dictationSessionFinals = finals;
+    dictationInterim = interim;
+    renderDictation();
   };
   rec.onerror = (e) => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+      dictationActive = false;
       openMicPermissionPage();
-    } else {
+    } else if (e.error !== 'aborted' && e.error !== 'no-speech') {
       showErrorMessage(`Dictée du navigateur : ${e.error}.`);
     }
   };
   rec.onend = () => {
+    commitDictationSession();
+    // Temporisation : tant que l'utilisateur n'a pas arrêté, on relance.
+    if (dictationActive && speechRec === rec) {
+      try {
+        rec.start();
+        return;
+      } catch {
+        // Relance impossible : on termine proprement ci-dessous.
+      }
+    }
     speechRec = null;
+    dictationActive = false;
     document.getElementById('micBtn').classList.remove('recording');
   };
   speechRec = rec;
@@ -102,6 +169,7 @@ async function startBrowserDictation() {
 
 async function toggleDictation() {
   if (speechRec) {
+    dictationActive = false;
     speechRec.stop();
     return;
   }
@@ -163,6 +231,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.theme) {
     applyTheme(changes.theme.newValue);
   }
+  if (area === 'local' && changes.apiKey) {
+    // La clé a changé (Options) : on revalide la connexion affichée
+    updateConnectionStatus();
+  }
 });
 
 // Initiales tirées du profil (Options → Profil) ; « U » si aucun profil
@@ -198,7 +270,6 @@ const elements = {
   loadingIndicator: document.getElementById('loadingIndicator'),
   stopButton: document.getElementById('stopAgentBtn'),
   connectionStatus: document.getElementById('connectionStatus'),
-  usePageBtn: document.getElementById('usePageBtn'),
   clearChatBtn: document.getElementById('clearChatBtn'),
   apiKeySetup: document.getElementById('apiKeySetup'),
   apiKeyInput: document.getElementById('apiKeyInput'),
@@ -218,6 +289,11 @@ const elements = {
   permissionOnce: document.getElementById('permissionOnce'),
   permissionAlways: document.getElementById('permissionAlways'),
   permissionNote: document.getElementById('permissionNote'),
+  questionCard: document.getElementById('questionCard'),
+  questionText: document.getElementById('questionText'),
+  questionOptions: document.getElementById('questionOptions'),
+  questionOtherInput: document.getElementById('questionOtherInput'),
+  questionSubmit: document.getElementById('questionSubmit'),
 };
 
 function formatResponseDuration(milliseconds) {
@@ -284,46 +360,55 @@ function stopResponseTimer() {
   return elapsed;
 }
 
-const PIXEL_CAT_SVG = `
-  <svg class="pixel-cat-svg" viewBox="0 -7 16 17" width="32" height="34" shape-rendering="crispEdges" aria-hidden="true" data-eyes="open">
-    <g fill="currentColor">
-      <rect x="3" y="0" width="1" height="1"/>
-      <rect x="10" y="0" width="1" height="1"/>
-      <rect x="3" y="1" width="2" height="1"/>
-      <rect x="9" y="1" width="2" height="1"/>
-      <rect x="3" y="2" width="8" height="1"/>
-      <rect x="2" y="3" width="10" height="1"/>
-      <rect x="2" y="4" width="2" height="1"/>
-      <rect x="5" y="4" width="4" height="1"/>
-      <rect x="10" y="4" width="2" height="1"/>
-      <rect x="2" y="5" width="2" height="1"/>
-      <rect x="5" y="5" width="4" height="1"/>
-      <rect x="10" y="5" width="2" height="1"/>
-      <rect x="2" y="6" width="4" height="1"/>
-      <rect x="8" y="6" width="4" height="1"/>
-      <rect x="2" y="7" width="10" height="1"/>
-      <rect x="1" y="8" width="3" height="2"/>
+// Chat de profil à quatre pattes pour la patrouille (face à gauche par défaut,
+// scaleX(-1) le tourne vers la droite). Groupes animables : .leg-fl/.leg-fr/
+// .leg-bl/.leg-br (pattes), .tail (queue), .head (tête), .body (corps).
+const PIXEL_CAT_WALK_SVG = `
+  <svg class="pixel-cat-svg" viewBox="0 -5 20 18" width="40" height="36" shape-rendering="crispEdges" aria-hidden="true" data-eyes="open" data-view="side">
+    <g class="tail" fill="currentColor">
+      <rect x="15" y="2" width="1" height="2"/>
+      <rect x="16" y="1" width="2" height="1"/>
+      <rect x="18" y="1" width="1" height="2"/>
     </g>
-    <g class="cat-tail" fill="currentColor">
-      <rect x="13" y="1" width="2" height="1"/>
-      <rect x="14" y="2" width="1" height="6"/>
-      <rect x="13" y="8" width="2" height="1"/>
+    <g class="body" fill="currentColor">
+      <rect x="5" y="3" width="10" height="1"/>
+      <rect x="5" y="4" width="10" height="1"/>
+      <rect x="5" y="5" width="10" height="1"/>
+      <rect x="5" y="6" width="10" height="1"/>
+      <rect x="6" y="7" width="8" height="1"/>
     </g>
-    <g class="cat-paw" fill="currentColor">
-      <rect x="10" y="8" width="3" height="2"/>
+    <g class="head" fill="currentColor">
+      <rect x="1" y="1" width="1" height="1"/>
+      <rect x="3" y="1" width="1" height="1"/>
+      <rect x="1" y="2" width="4" height="1"/>
+      <rect x="1" y="3" width="1" height="1"/>
+      <rect x="3" y="3" width="2" height="1"/>
+      <rect x="0" y="4" width="5" height="1"/>
+      <rect x="1" y="5" width="4" height="1"/>
+      <rect x="2" y="6" width="2" height="1"/>
     </g>
-    <rect x="6" y="6" width="2" height="1" fill="#E10500"/>
+    <rect x="0" y="3" width="1" height="2" fill="#E10500"/>
+    <g class="leg-fl" fill="currentColor">
+      <rect x="5" y="8" width="1" height="3"/>
+      <rect x="4" y="11" width="2" height="1"/>
+    </g>
+    <g class="leg-fr" fill="currentColor">
+      <rect x="7" y="8" width="1" height="3"/>
+      <rect x="6" y="11" width="2" height="1"/>
+    </g>
+    <g class="leg-bl" fill="currentColor">
+      <rect x="12" y="8" width="1" height="3"/>
+      <rect x="11" y="11" width="2" height="1"/>
+    </g>
+    <g class="leg-br" fill="currentColor">
+      <rect x="14" y="8" width="1" height="3"/>
+      <rect x="13" y="11" width="2" height="1"/>
+    </g>
     <g class="cat-z cat-z-one">
-      <rect x="9" y="-6" width="3" height="1"/>
-      <rect x="11" y="-5" width="1" height="1"/>
-      <rect x="10" y="-4" width="1" height="1"/>
-      <rect x="9" y="-3" width="1" height="1"/>
-      <rect x="9" y="-2" width="3" height="1"/>
-    </g>
-    <g class="cat-z cat-z-two">
-      <rect x="13" y="-3" width="2" height="1"/>
-      <rect x="14" y="-2" width="1" height="1"/>
-      <rect x="13" y="-1" width="2" height="1"/>
+      <rect x="4" y="-4" width="3" height="1"/>
+      <rect x="6" y="-3" width="1" height="1"/>
+      <rect x="5" y="-2" width="1" height="1"/>
+      <rect x="4" y="-1" width="3" height="1"/>
     </g>
   </svg>`;
 
@@ -378,23 +463,17 @@ function ensurePixelCat() {
   return pixelCat;
 }
 
-function movePixelCat(messageElement) {
-  if (!messageElement) return null;
-  const bubble = messageElement.querySelector('.message-text') || messageElement.querySelector('.message-content');
-  if (!bubble) return null;
+// Le chat noir vit sur le coin haut-droit de la case de saisie.
+function hostPixelCatOnInput() {
   const cat = ensurePixelCat();
-  if (pixelCatHost && pixelCatHost !== messageElement) {
-    pixelCatHost.classList.remove('cat-host');
+  const container = elements.inputContainer;
+  if (!container) return null;
+  const host = container.querySelector?.('.input-wrapper') ?? container;
+  if (pixelCatHost !== host) {
+    host.appendChild(cat);
+    pixelCatHost = host;
   }
-  pixelCatHost = messageElement;
-  messageElement.classList.add('cat-host');
-  bubble.appendChild(cat);
   cat.hidden = false;
-  cat.className = 'pixel-cat walking';
-  if (pixelCatState !== 'awake') {
-    cat.innerHTML = PIXEL_CAT_SVG;
-    pixelCatState = 'awake';
-  }
   return cat;
 }
 
@@ -407,101 +486,291 @@ function sleepPixelCat() {
   }
 }
 
-function hidePixelCat() {
-  if (!pixelCat) return;
-  pixelCat.className = 'pixel-cat sleeping';
-  pixelCat.hidden = true;
-  pixelCatHost?.classList.remove('cat-host');
-  pixelCatHost = null;
-}
-
-// ============================================
-// Chat de la zone de saisie : chat blanc officiel Mistral
-// (GIF animé éveillé au focus / à la frappe, image fixe avec des Z sinon)
-// ============================================
-
-const INPUT_CAT_GIF = 'assets/cat-sitting-white.gif';
-const INPUT_CAT_STILL = 'assets/cat-sitting-white-still.png';
-const INPUT_CAT_ZS_SVG = `
-  <svg class="input-cat-zs-svg" viewBox="0 0 14 9" width="28" height="18" shape-rendering="crispEdges" aria-hidden="true">
+// Tête levée : le chat regarde ce qui se tape dans le champ.
+const PIXEL_CAT_ALERT_SVG = `
+  <svg class="pixel-cat-svg" viewBox="0 -7 16 17" width="32" height="34" shape-rendering="crispEdges" aria-hidden="true" data-eyes="open" data-head="up">
     <g fill="currentColor">
-      <rect x="0" y="0" width="5" height="1"/>
-      <rect x="4" y="1" width="1" height="1"/>
-      <rect x="3" y="2" width="1" height="1"/>
-      <rect x="2" y="3" width="1" height="1"/>
-      <rect x="1" y="4" width="1" height="1"/>
-      <rect x="0" y="5" width="5" height="1"/>
-      <rect x="8" y="2" width="4" height="1"/>
-      <rect x="11" y="3" width="1" height="1"/>
-      <rect x="10" y="4" width="1" height="1"/>
-      <rect x="9" y="5" width="1" height="1"/>
-      <rect x="8" y="6" width="4" height="1"/>
+      <rect x="3" y="-2" width="1" height="1"/>
+      <rect x="10" y="-2" width="1" height="1"/>
+      <rect x="3" y="-1" width="2" height="1"/>
+      <rect x="9" y="-1" width="2" height="1"/>
+      <rect x="3" y="0" width="8" height="1"/>
+      <rect x="2" y="1" width="10" height="1"/>
+      <rect x="2" y="2" width="2" height="1"/>
+      <rect x="5" y="2" width="4" height="1"/>
+      <rect x="10" y="2" width="2" height="1"/>
+      <rect x="2" y="3" width="2" height="1"/>
+      <rect x="5" y="3" width="4" height="1"/>
+      <rect x="10" y="3" width="2" height="1"/>
+      <rect x="2" y="4" width="4" height="1"/>
+      <rect x="8" y="4" width="4" height="1"/>
+      <rect x="2" y="5" width="10" height="1"/>
+      <rect x="4" y="6" width="4" height="1"/>
+      <rect x="3" y="7" width="6" height="1"/>
+      <rect x="1" y="8" width="3" height="2"/>
+      <rect x="4" y="8" width="6" height="1"/>
     </g>
+    <g class="cat-tail" fill="currentColor">
+      <rect x="13" y="1" width="2" height="1"/>
+      <rect x="14" y="2" width="1" height="6"/>
+      <rect x="13" y="8" width="2" height="1"/>
+    </g>
+    <g class="cat-paw" fill="currentColor">
+      <rect x="10" y="8" width="3" height="2"/>
+    </g>
+    <rect x="6" y="4" width="2" height="1" fill="#E10500"/>
   </svg>`;
 
-let inputCat = null;
-let inputCatGif = null;
-let inputCatStill = null;
-let inputCatZs = null;
-let inputCatState = 'asleep';
-let inputCatGifNonce = 0;
+// Décors pixel art qui défilent derrière le chat pendant le travail.
+const SCENERY_VARIANTS = ['bird', 'trees', 'flowers'];
 
-function ensureInputCat() {
-  if (inputCat) return inputCat;
-  const container = elements.inputContainer;
-  if (!container) return null;
-  // Posé sur le coin haut-droit de l'encadré de saisie (input-wrapper).
-  const host = container.querySelector?.('.input-wrapper') ?? container;
-  inputCat = document.createElement('div');
-  inputCat.className = 'input-cat asleep';
-  inputCat.setAttribute('aria-hidden', 'true');
+const SCENERY_SVGS = {
+  bird: `
+  <svg class="scenery-svg" viewBox="0 0 14 8" width="28" height="16" shape-rendering="crispEdges" aria-hidden="true">
+    <g fill="currentColor">
+      <rect x="5" y="3" width="5" height="2"/>
+      <rect x="10" y="2" width="2" height="2"/>
+      <rect x="12" y="3" width="2" height="1"/>
+      <rect x="3" y="3" width="2" height="1"/>
+      <rect x="1" y="2" width="2" height="1"/>
+    </g>
+    <g class="scenery-wing-up" fill="currentColor">
+      <rect x="6" y="1" width="3" height="1"/>
+      <rect x="7" y="0" width="2" height="1"/>
+    </g>
+    <g class="scenery-wing-down" fill="currentColor">
+      <rect x="6" y="5" width="3" height="1"/>
+      <rect x="7" y="6" width="2" height="1"/>
+    </g>
+  </svg>`,
+  trees: `
+  <svg class="scenery-svg" viewBox="0 0 12 16" width="24" height="32" shape-rendering="crispEdges" aria-hidden="true">
+    <g fill="currentColor">
+      <rect x="5" y="0" width="2" height="1"/>
+      <rect x="4" y="1" width="4" height="1"/>
+      <rect x="4" y="2" width="4" height="1"/>
+      <rect x="3" y="3" width="6" height="1"/>
+      <rect x="3" y="4" width="6" height="1"/>
+      <rect x="2" y="5" width="8" height="1"/>
+      <rect x="2" y="6" width="8" height="1"/>
+      <rect x="1" y="7" width="10" height="1"/>
+      <rect x="1" y="8" width="10" height="1"/>
+      <rect x="0" y="9" width="12" height="1"/>
+      <rect x="5" y="10" width="2" height="6"/>
+    </g>
+  </svg>`,
+  flowers: `
+  <svg class="scenery-svg" viewBox="0 0 10 14" width="20" height="28" shape-rendering="crispEdges" aria-hidden="true">
+    <g fill="currentColor">
+      <rect x="4" y="0" width="2" height="1"/>
+      <rect x="3" y="1" width="4" height="1"/>
+      <rect x="2" y="2" width="6" height="1"/>
+      <rect x="3" y="3" width="4" height="1"/>
+      <rect x="4" y="4" width="2" height="1"/>
+      <rect x="4" y="5" width="1" height="9"/>
+      <rect x="5" y="8" width="2" height="1"/>
+      <rect x="6" y="9" width="2" height="1"/>
+    </g>
+  </svg>`,
+};
 
-  inputCatStill = document.createElement('img');
-  inputCatStill.className = 'input-cat-img input-cat-still';
-  inputCatStill.src = INPUT_CAT_STILL;
-  inputCatStill.alt = '';
-  inputCatStill.hidden = false;
-
-  inputCatGif = document.createElement('img');
-  inputCatGif.className = 'input-cat-img input-cat-gif';
-  inputCatGif.src = INPUT_CAT_GIF;
-  inputCatGif.alt = '';
-  inputCatGif.hidden = true;
-
-  inputCatZs = document.createElement('span');
-  inputCatZs.className = 'input-cat-zs';
-  inputCatZs.innerHTML = INPUT_CAT_ZS_SVG;
-  inputCatZs.hidden = false;
-
-  inputCat.appendChild(inputCatStill);
-  inputCat.appendChild(inputCatGif);
-  inputCat.appendChild(inputCatZs);
-  host.appendChild(inputCat);
-  inputCatState = 'asleep';
-  return inputCat;
+// Trois objets à des vitesses différentes pour l'effet de profondeur.
+function buildScenery(variant) {
+  const svg = SCENERY_SVGS[variant];
+  const items = [
+    { duration: 11, delay: 0, size: 1 },
+    { duration: 7, delay: -3.5, size: 0.75 },
+    { duration: 15, delay: -8, size: 1.25 },
+  ];
+  return items.map((item) => (
+    `<span class="scenery-item scenery-${variant}" style="animation-duration:${item.duration}s;animation-delay:${item.delay}s;transform:scale(${item.size})">${svg}</span>`
+  )).join('');
 }
 
-// Éveillé au focus / à la frappe dans la zone de saisie, endormi sinon.
-function setInputCatAwake(awake) {
-  const cat = ensureInputCat();
+function startScenery() {
+  const host = pixelCatHost;
+  if (!host) return;
+  if (!catScenery) {
+    catScenery = document.createElement('div');
+    catScenery.className = 'cat-scenery';
+    catScenery.setAttribute('aria-hidden', 'true');
+    host.appendChild(catScenery);
+  }
+  // Variante tirée au sort à chaque mission.
+  const variant = SCENERY_VARIANTS[Math.floor(Math.random() * SCENERY_VARIANTS.length)];
+  catScenery.innerHTML = buildScenery(variant);
+  catScenery.hidden = false;
+}
+
+function stopScenery() {
+  if (catScenery) catScenery.hidden = true;
+}
+
+// Activités du chat pendant la patrouille, tirées au sort à chaque mission.
+// La liste est pensée pour s'allonger (une centaine d'activités à terme).
+const CAT_ACTIVITIES = ['marche', 'course', 'saute', 'creuse', 'souris', 'papillon', 'balle', 'fier', 'rampe', 'somnambule'];
+
+// Accessoires de certaines activités (enfant du chat, suit ses déplacements).
+const CAT_PROP_SVGS = {
+  souris: `
+  <svg class="cat-prop-svg" viewBox="0 0 10 6" width="20" height="12" shape-rendering="crispEdges" aria-hidden="true">
+    <g fill="currentColor">
+      <rect x="1" y="2" width="6" height="3"/>
+      <rect x="7" y="3" width="2" height="2"/>
+      <rect x="9" y="4" width="1" height="1"/>
+      <rect x="1" y="1" width="2" height="1"/>
+      <rect x="2" y="5" width="1" height="1"/>
+      <rect x="5" y="5" width="1" height="1"/>
+    </g>
+  </svg>`,
+  papillon: `
+  <svg class="cat-prop-svg" viewBox="0 0 10 8" width="20" height="16" shape-rendering="crispEdges" aria-hidden="true">
+    <g fill="currentColor">
+      <rect x="1" y="1" width="3" height="2"/>
+      <rect x="6" y="1" width="3" height="2"/>
+      <rect x="2" y="3" width="2" height="2"/>
+      <rect x="6" y="3" width="2" height="2"/>
+      <rect x="4" y="2" width="2" height="4"/>
+    </g>
+  </svg>`,
+  balle: `
+  <svg class="cat-prop-svg" viewBox="0 0 8 8" width="16" height="16" shape-rendering="crispEdges" aria-hidden="true">
+    <g fill="currentColor">
+      <rect x="3" y="0" width="2" height="1"/>
+      <rect x="2" y="1" width="4" height="1"/>
+      <rect x="1" y="2" width="6" height="4"/>
+      <rect x="2" y="6" width="4" height="1"/>
+      <rect x="3" y="7" width="2" height="1"/>
+    </g>
+  </svg>`,
+};
+
+function startActivity() {
+  const cat = pixelCat;
   if (!cat) return;
-  const next = awake ? 'awake' : 'asleep';
-  if (inputCatState === next) return;
-  inputCatState = next;
-  cat.className = `input-cat ${next}`;
-  if (awake) {
-    // Réassigner le src relance l'animation du GIF.
-    inputCatGifNonce += 1;
-    inputCatGif.src = `${INPUT_CAT_GIF}?w=${inputCatGifNonce}`;
-    inputCatGif.hidden = false;
-    inputCatStill.hidden = true;
-    inputCatZs.hidden = true;
-  } else {
-    inputCatGif.hidden = true;
-    inputCatStill.hidden = false;
-    inputCatZs.hidden = false;
+  for (const id of CAT_ACTIVITIES) cat.classList.remove(`act-${id}`);
+  if (catProp) {
+    catProp.remove?.();
+    catProp = null;
+  }
+  const id = CAT_ACTIVITIES[Math.floor(Math.random() * CAT_ACTIVITIES.length)];
+  catActivity = id;
+  cat.classList.add(`act-${id}`);
+  const propSvg = CAT_PROP_SVGS[id];
+  if (propSvg) {
+    catProp = document.createElement('span');
+    catProp.className = `cat-prop prop-${id}`;
+    catProp.setAttribute('aria-hidden', 'true');
+    catProp.innerHTML = propSvg;
+    cat.appendChild(catProp);
   }
 }
+
+function stopActivity() {
+  if (!pixelCat) return;
+  for (const id of CAT_ACTIVITIES) pixelCat.classList.remove(`act-${id}`);
+  if (catProp) {
+    catProp.remove?.();
+    catProp = null;
+  }
+  catActivity = null;
+}
+
+function cancelCatGlide() {
+  if (catGlideTimer) {
+    clearTimeout(catGlideTimer);
+    catGlideTimer = null;
+  }
+  if (pixelCat) {
+    pixelCat.classList.remove('returning');
+    pixelCat.style.left = '';
+  }
+}
+
+// Rejoint en douceur le coin droit depuis sa position de patrouille.
+// Sans getComputedStyle (tests vm), retour immédiat.
+function glidePixelCatHome(cat, done) {
+  if (typeof getComputedStyle !== 'function') {
+    done();
+    return;
+  }
+  const currentLeft = parseFloat(getComputedStyle(cat).left);
+  if (!Number.isFinite(currentLeft)) {
+    done();
+    return;
+  }
+  cat.classList.add('returning');
+  cat.style.left = `${currentLeft}px`;
+  void cat.offsetWidth;
+  cat.style.left = '';
+  catGlideTimer = setTimeout(() => {
+    catGlideTimer = null;
+    if (pixelCat) {
+      pixelCat.classList.remove('returning');
+      pixelCat.style.left = '';
+    }
+    done();
+  }, 750);
+}
+
+function setPixelCatState(state) {
+  if (state !== 'sleeping') cancelCatGlide();
+  const cat = hostPixelCatOnInput();
+  if (!cat) return;
+  if (state === 'walking') {
+    cat.className = 'pixel-cat walking';
+    if (pixelCatState !== 'awake') {
+      cat.innerHTML = PIXEL_CAT_WALK_SVG;
+      pixelCatState = 'awake';
+    }
+    // Décor et activité re-tirés au sort à chaque nouvelle mission.
+    if (!catScenery || catScenery.hidden) {
+      startScenery();
+      startActivity();
+    }
+  } else if (state === 'attentive') {
+    stopActivity();
+    cat.className = 'pixel-cat attentive';
+    if (pixelCatState !== 'alert') {
+      cat.innerHTML = PIXEL_CAT_ALERT_SVG;
+      pixelCatState = 'alert';
+    }
+    stopScenery();
+  } else {
+    stopScenery();
+    stopActivity();
+    if (catGlideTimer) return; // retour déjà en cours
+    if (pixelCatState === 'awake') {
+      // Laisse le chat revenir en douceur au coin droit avant de se recoucher.
+      glidePixelCatHome(cat, () => sleepPixelCat());
+    } else {
+      sleepPixelCat();
+    }
+  }
+}
+
+// Patrouille pendant que l'agent travaille, dodo avec des Z sinon.
+function updatePixelCatState() {
+  setPixelCatState(isWaitingForResponse ? 'walking' : 'sleeping');
+}
+
+function clearCatIdleTimer() {
+  if (catIdleTimer) {
+    clearTimeout(catIdleTimer);
+    catIdleTimer = null;
+  }
+}
+
+// Rendort le chat quelques secondes après la dernière frappe si le champ est vide.
+function restartCatIdleTimer() {
+  clearCatIdleTimer();
+  catIdleTimer = setTimeout(() => {
+    catIdleTimer = null;
+    if (isWaitingForResponse) return;
+    if (elements.messageInput.value.trim() === '') setPixelCatState('sleeping');
+  }, catIdleMs);
+}
+
 
 // ============================================
 // Menus mode / modèle : boutons icônes + menus larges.
@@ -738,6 +1007,7 @@ function connectToChatPort() {
     chatPort = null;
     currentPermissionId = null;
     elements.permissionCard.hidden = true;
+    hideQuestionCard();
     isWaitingForResponse = false;
     enableInput(true);
     updateLoadingIndicator(false);
@@ -770,6 +1040,14 @@ function handleChatMessage(message) {
     case 'CHUNK':
       appendMessageChunk(message.chunk);
       break;
+
+    case 'PLAN':
+      renderAgentPlan(message.items || []);
+      break;
+
+    case 'PLAN_STEP':
+      tickAgentPlanStep(message.index);
+      break;
       
     case 'COMPLETE':
       hidePermissionCard();
@@ -780,6 +1058,18 @@ function handleChatMessage(message) {
       const responseContent = message.response === 'Arrêté.'
         ? finalizeStoppedResponse(assistant)
         : message.response;
+      // Re-rendre le texte accumulé : le markdown (gras, tableaux) peut être coupé
+      // par les chunks. La checklist du plan est préservée.
+      if (message.response !== 'Arrêté.' && assistant && pendingRawText !== null) {
+        const textDiv = assistant.querySelector('.message-text');
+        if (textDiv) {
+          const planHtml = textDiv.querySelector('.agent-plan')?.outerHTML ?? '';
+          const raw = pendingRawText || responseContent;
+          textDiv.innerHTML = formatMessageContent(raw);
+          if (planHtml) textDiv.insertAdjacentHTML('afterbegin', planHtml);
+        }
+        pendingRawText = null;
+      }
       conversationHistory.push({
         role: 'assistant',
         content: responseContent
@@ -787,7 +1077,8 @@ function handleChatMessage(message) {
       addReplyActions(assistant);
       if (message.response !== 'Arrêté.') globalThis.VibeSound?.playComplete?.();
       saveCurrentConversation();
-      setConnectionStatus('Connecté', 'ok');
+      // Rafraîchit l'indicateur de connexion validé (« Connecté · N modèles »)
+      updateConnectionStatus();
       break;
       
     case 'ERROR':
@@ -810,6 +1101,10 @@ function handleChatMessage(message) {
 // ============================================
 
 function showPermissionRequest(id, request) {
+  if (request.kind === 'question') {
+    showQuestionCard(id, request);
+    return;
+  }
   if (currentPermissionId !== null) respondToPermission(false);
   currentPermissionId = id;
   const isSite = request.kind === 'site';
@@ -843,6 +1138,64 @@ function showPermissionRequest(id, request) {
 function hidePermissionCard() {
   currentPermissionId = null;
   elements.permissionCard.hidden = true;
+  hideQuestionCard();
+}
+
+function showQuestionCard(id, request) {
+  if (currentPermissionId !== null) respondToPermission(false);
+  currentPermissionId = id;
+  questionChoice = null;
+  elements.permissionCard.hidden = true;
+  elements.questionText.textContent = request.question || 'Question';
+  elements.questionOptions.innerHTML = '';
+  const options = (Array.isArray(request.options) ? request.options : [])
+    .map((option) => String(option).trim())
+    .filter(Boolean)
+    .slice(0, 6);
+  for (const option of options) addQuestionOption(option, option);
+  addQuestionOption('__other__', 'Autre…');
+  elements.questionOtherInput.value = '';
+  elements.questionOtherInput.hidden = true;
+  elements.questionCard.hidden = false;
+}
+
+function addQuestionOption(value, label) {
+  const row = document.createElement('label');
+  row.className = 'question-option';
+  const input = document.createElement('input');
+  input.type = 'radio';
+  input.name = 'questionOption';
+  input.value = value;
+  input.addEventListener('change', () => {
+    questionChoice = value;
+    elements.questionOtherInput.hidden = value !== '__other__';
+    if (value === '__other__') elements.questionOtherInput.focus();
+  });
+  const span = document.createElement('span');
+  span.textContent = label;
+  row.appendChild(input);
+  row.appendChild(span);
+  elements.questionOptions.appendChild(row);
+}
+
+function respondToQuestion() {
+  if (currentPermissionId === null || !chatPort || !questionChoice) return;
+  const answer = questionChoice === '__other__'
+    ? elements.questionOtherInput.value.trim() || 'Autre (sans précision)'
+    : questionChoice;
+  chatPort.postMessage({
+    type: 'PERMISSION_RESPONSE',
+    id: currentPermissionId,
+    approved: true,
+    answer,
+  });
+  hidePermissionCard();
+}
+
+function hideQuestionCard() {
+  questionChoice = null;
+  elements.questionCard.hidden = true;
+  elements.questionOptions.innerHTML = '';
 }
 
 function respondToPermission(approved, scope = 'once') {
@@ -860,30 +1213,60 @@ function respondToPermission(approved, scope = 'once') {
 // Gestion de l'interface
 // ============================================
 
+// state : 'ok' (vert), 'billing'/'error' (rouge), 'off' (gris)
+function setConnectionStatus(label, state) {
+  const dot = elements.connectionStatus.querySelector('.status-dot');
+  dot.classList.toggle('disconnected', state === 'off');
+  dot.classList.toggle('error', state === 'billing' || state === 'error');
+  elements.connectionStatus.querySelector('.status-text').textContent = label;
+}
+
+// Masque une clé API pour l'infobulle : seuls les 4 derniers caractères restent visibles
+function maskApiKey(apiKey) {
+  if (!apiKey) return '';
+  return `•••• ${String(apiKey).slice(-4)}`;
+}
+
 async function updateConnectionStatus() {
   const response = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
-  const statusDot = elements.connectionStatus.querySelector('.status-dot');
-  const statusText = elements.connectionStatus.querySelector('.status-text');
-  // Moteur local (prototype) : pas de clé API, Vibe répond via l'hôte natif
   const { engine } = await chrome.storage.local.get('engine');
   const local = engine === 'local';
-  const hasKey = local || Boolean(response?.settings?.apiKey);
-
-  statusDot.classList.toggle('disconnected', !hasKey);
-  statusText.textContent = local ? 'Vibe (local)' : hasKey ? 'Connecté' : 'Non connecté';
+  const apiKey = response?.settings?.apiKey || '';
+  const hasKey = local || Boolean(apiKey);
 
   // Sans clé API, la première chose proposée est la saisie de la clé
   elements.apiKeySetup.hidden = hasKey;
   elements.inputContainer.hidden = !hasKey;
-  return hasKey;
-}
 
-// state : 'ok' (vert), 'billing' (orange : clé valide, facturation inactive), 'off' (gris)
-function setConnectionStatus(label, state) {
-  const dot = elements.connectionStatus.querySelector('.status-dot');
-  dot.classList.toggle('disconnected', state === 'off');
-  dot.classList.toggle('error', state === 'billing');
-  elements.connectionStatus.querySelector('.status-text').textContent = label;
+  if (local) {
+    setConnectionStatus('Vibe (local)', 'ok');
+    elements.connectionStatus.title = 'Moteur local : Vibe répond via l’hôte natif, sans clé API.';
+    return hasKey;
+  }
+  if (!hasKey) {
+    setConnectionStatus('Non configuré', 'off');
+    elements.connectionStatus.title = 'Aucune clé API configurée — ajoutez-la dans les Options.';
+    return hasKey;
+  }
+
+  // Validation réelle de la clé auprès de Mistral (GET /v1/models)
+  let connection = null;
+  try {
+    connection = await chrome.runtime.sendMessage({ type: 'CHECK_CONNECTION' });
+  } catch (error) {
+    connection = { status: 'error', error: error?.message };
+  }
+  if (connection?.status === 'ok') {
+    setConnectionStatus(`Connecté · ${connection.count} modèles`, 'ok');
+    elements.connectionStatus.title = `Clé ${maskApiKey(apiKey)} · ${connection.count} modèles accessibles.`;
+  } else if (connection?.status === 'invalid') {
+    setConnectionStatus('Clé invalide', 'error');
+    elements.connectionStatus.title = `Clé ${maskApiKey(apiKey)} refusée par Mistral (HTTP ${connection.httpStatus ?? '?'}). Vérifiez-la dans les Options.`;
+  } else {
+    setConnectionStatus('Vérification impossible', 'off');
+    elements.connectionStatus.title = connection?.error || 'Réseau indisponible : la clé n’a pas pu être vérifiée.';
+  }
+  return hasKey;
 }
 
 async function submitApiKey(event) {
@@ -1013,13 +1396,7 @@ function openConversation(conversation) {
       addReplyActions(element);
     }
   }
-  const lastAssistant = lastMessageOf('assistant');
-  if (lastAssistant) {
-    movePixelCat(lastAssistant);
-    sleepPixelCat();
-  } else {
-    hidePixelCat();
-  }
+  updatePixelCatState();
   hideHistory();
 }
 
@@ -1134,7 +1511,7 @@ async function deleteConversation(id) {
 function updateLoadingIndicator(show) {
   if (!show) {
     stopResponseTimer();
-    sleepPixelCat();
+    updatePixelCatState();
     const stopBtn = elements.stopButton;
     elements.loadingIndicator.appendChild(stopBtn);
     stopBtn.hidden = true;
@@ -1148,6 +1525,7 @@ function updateLoadingIndicator(show) {
 }
 
 function showPendingReply() {
+  pendingRawText = '';
   appendMessage('assistant', '', false);
   const message = lastMessageOf('assistant');
   message.classList.add('pending');
@@ -1158,7 +1536,7 @@ function showPendingReply() {
   const stopBtn = elements.stopButton;
   message.querySelector('.message-text').appendChild(stopBtn);
   stopBtn.hidden = false;
-  movePixelCat(message);
+  updatePixelCatState();
   scrollToBottom();
 }
 
@@ -1254,27 +1632,121 @@ function appendMessage(role, content, isStreaming = false) {
 }
 
 function appendMessageChunk(chunk) {
+  if (pendingRawText !== null) pendingRawText += chunk;
   appendMessage('assistant', chunk, true);
 }
 
+// ============================================
+// Plan numéroté de l'agent : checklist qui se coche étape par étape
+// ============================================
+
+let agentPlanSteps = [];
+
+function renderAgentPlan(items) {
+  const message = lastMessageOf('assistant');
+  const textDiv = message?.querySelector?.('.message-text');
+  if (!textDiv || !Array.isArray(items) || items.length === 0) return;
+  agentPlanSteps = [];
+  const plan = document.createElement('div');
+  plan.className = 'agent-plan';
+  const title = document.createElement('div');
+  title.className = 'agent-plan-title';
+  title.textContent = 'Plan';
+  plan.appendChild(title);
+  const list = document.createElement('ol');
+  list.className = 'agent-plan-list';
+  for (const item of items) {
+    const li = document.createElement('li');
+    li.className = 'agent-plan-step';
+    li.textContent = String(item);
+    list.appendChild(li);
+    agentPlanSteps.push(li);
+  }
+  plan.appendChild(list);
+  textDiv.appendChild(plan);
+}
+
+function tickAgentPlanStep(index) {
+  const li = agentPlanSteps[index - 1];
+  if (li) li.classList.add('done');
+}
+
 function formatMessageContent(content) {
-  // Échapper le HTML
-  let formatted = escapeHtml(content);
-  
-  // Formater le code
+  return applyMarkdown(escapeHtml(content));
+}
+
+// Transforme du texte déjà échappé en HTML : code, gras, italique, tableaux.
+// Les blocs de code et le code en ligne sont mis de côté pour ne pas être
+// retouchés par le markdown, puis restaurés à la fin.
+function applyMarkdown(formatted) {
+  const stash = [];
+  const stashHtml = (html) => {
+    stash.push(html);
+    return `\u0000${stash.length - 1}\u0000`;
+  };
+
+  // Blocs de code
   formatted = formatted.replace(/```(\w*)\n?([\s\S]*?)```/g, (match, lang, code) => {
-    return `<pre><code class="language-${lang}">${escapeHtml(code.trim())}</code></pre>`;
+    return stashHtml(`<pre><code class="language-${lang}">${escapeHtml(code.trim())}</code></pre>`);
   });
-  
-  // Formater les lignes de code
-  formatted = formatted.replace(/`([^`]+)`/g, '<code>$1</code>');
-  
-  // Formater les séparateurs
+
+  // Code en ligne
+  formatted = formatted.replace(/`([^`]+)`/g, (match, code) => stashHtml(`<code>${code}</code>`));
+
+  // Gras puis italique
+  formatted = formatted.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  formatted = formatted.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+
+  // Tableaux markdown : ligne | ... | suivie d'une ligne de séparation | --- |
+  formatted = renderMarkdownTables(formatted, stashHtml);
+
+  // Séparateurs
   formatted = formatted.replace(/\n\n\n/g, '<br><br>');
   formatted = formatted.replace(/\n\n/g, '<br>');
   formatted = formatted.replace(/\n/g, '<br>');
-  
-  return formatted;
+
+  // Restaurer les blocs mis de côté
+  return formatted.replace(/\u0000(\d+)\u0000/g, (match, index) => stash[Number(index)]);
+}
+
+// Convertit les tableaux markdown (lignes | ... | + séparation | --- |) en <table>.
+function renderMarkdownTables(text, stashHtml) {
+  const lines = text.split('\n');
+  const isRow = (line) => line.trim().startsWith('|');
+  const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+  const isSeparator = (line) => {
+    const parts = cells(line);
+    return parts.length > 0 && parts.every((c) => /^:?-+:?$/.test(c));
+  };
+
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (isRow(lines[i]) && i + 1 < lines.length && isSeparator(lines[i + 1])) {
+      const header = cells(lines[i]);
+      const rows = [];
+      let j = i + 2;
+      while (j < lines.length && isRow(lines[j])) {
+        rows.push(cells(lines[j]));
+        j += 1;
+      }
+      let html = '<table class="md-table"><thead><tr>';
+      for (const h of header) html += `<th>${h}</th>`;
+      html += '</tr></thead><tbody>';
+      for (const row of rows) {
+        html += '<tr>';
+        for (const c of row) html += `<td>${c}</td>`;
+        html += '</tr>';
+      }
+      html += '</tbody></table>';
+      out.push(stashHtml(html));
+      i = j;
+    } else {
+      out.push(lines[i]);
+      i += 1;
+    }
+  }
+  return out.join('\n');
 }
 
 function escapeHtml(text) {
@@ -1321,45 +1793,6 @@ function scrollToBottom() {
 }
 
 // ============================================
-// Gestion du contexte de page
-// ============================================
-
-async function usePageContext() {
-  if (!currentTabId) {
-    showErrorMessage('Aucun onglet actif');
-    return;
-  }
-  
-  const response = await chrome.runtime.sendMessage({ 
-    type: 'GET_PAGE_CONTEXT', 
-    tabId: currentTabId 
-  });
-  
-  if (response.error) {
-    showErrorMessage(response.error);
-    return;
-  }
-  
-  currentContext = response.context;
-  
-  // Afficher un indicateur de contexte
-  const contextIndicator = document.createElement('div');
-  contextIndicator.className = 'context-indicator';
-  contextIndicator.innerHTML = `
-    <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-      <polyline points="14,2 14,8 20,8"/>
-      <line x1="16" y1="13" x2="8" y2="13"/>
-      <line x1="16" y1="17" x2="8" y2="17"/>
-    </svg>
-    Contexte: ${response.context.title || 'Page actuelle'}
-  `;
-  
-  elements.chatMessages.appendChild(contextIndicator);
-  scrollToBottom();
-}
-
-// ============================================
 // Envoi de message
 // ============================================
 
@@ -1401,13 +1834,28 @@ async function sendMessage() {
   startResponseTimer(lastMessageOf('assistant'));
   
   try {
+    // Contexte de page automatique : la fenêtre active est jointe à chaque
+    // message, dans les deux modes. Page illisible (chrome://, site sensible…) :
+    // on envoie simplement sans contexte.
+    let pageContext = null;
+    try {
+      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      const tabId = tabs[0]?.id;
+      if (tabId) {
+        const response = await chrome.runtime.sendMessage({ type: 'GET_PAGE_CONTEXT', tabId });
+        if (response?.success && response.context) pageContext = response.context;
+      }
+    } catch {
+      pageContext = null;
+    }
+
     // Envoyer le message via le port de chat
     if (chatPort) {
       chatPort.postMessage({
         type: 'MESSAGE',
         content: message,
         conversationId: currentConversationId,
-        context: currentContext,
+        context: pageContext,
         history: conversationHistory.slice(-10),
         mode: elements.modeSelect.value,
         model: elements.modelSelect.value,
@@ -1418,7 +1866,7 @@ async function sendMessage() {
       chrome.runtime.sendMessage({
         type: 'SEND_MESSAGE',
         message: message,
-        context: currentContext,
+        context: pageContext,
         tabId: currentTabId
       });
     }
@@ -1505,6 +1953,13 @@ function setupEventListeners() {
   elements.permissionDeny.addEventListener('click', () => respondToPermission(false));
   elements.permissionOnce.addEventListener('click', () => respondToPermission(true, 'once'));
   elements.permissionAlways.addEventListener('click', () => respondToPermission(true, 'always'));
+  elements.questionSubmit.addEventListener('click', respondToQuestion);
+  elements.questionOtherInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      respondToQuestion();
+    }
+  });
 
   // Envoyer avec le bouton
   elements.sendBtn.addEventListener('click', sendMessage);
@@ -1576,17 +2031,23 @@ function setupEventListeners() {
 
   // Resize de l'input
   elements.messageInput.addEventListener('input', resizeInput);
-  // Chat de la zone de saisie : éveillé au focus et à la frappe, endormi sinon
-  ensureInputCat();
+  // Chat noir de la case de saisie : tête levée pendant la frappe, patrouille
+  // pendant le travail, dodo au repos.
+  hostPixelCatOnInput();
+  updatePixelCatState();
+  elements.messageInput.addEventListener('input', () => {
+    if (isWaitingForResponse) return;
+    setPixelCatState('attentive');
+    restartCatIdleTimer();
+  });
+  elements.messageInput.addEventListener('blur', () => {
+    if (isWaitingForResponse) return;
+    clearCatIdleTimer();
+    setPixelCatState('sleeping');
+  });
   setupToolMenus();
-  elements.messageInput.addEventListener('focus', () => setInputCatAwake(true));
-  elements.messageInput.addEventListener('blur', () => setInputCatAwake(false));
-  elements.messageInput.addEventListener('input', () => setInputCatAwake(true));
   elements.messageInput.addEventListener('paste', resizeInput);
   
-  // Utiliser la page comme contexte
-  elements.usePageBtn.addEventListener('click', usePageContext);
-
   // Lecture du fil : ne pas arracher le scroll si l'utilisateur remonte
   elements.chatMessages.addEventListener('scroll', handleChatScroll, { passive: true });
   elements.scrollToBottomBtn.addEventListener('click', forceScrollToBottom);
@@ -1607,11 +2068,10 @@ function setupEventListeners() {
       isWaitingForResponse = false;
       enableInput(true);
       hidePermissionCard();
-      hidePixelCat();
+      updatePixelCatState();
       elements.chatMessages.innerHTML = '';
       conversationHistory = [];
       currentConversationId = null;
-      currentContext = null;
       hideHistory();
       
       if (chatPort) {

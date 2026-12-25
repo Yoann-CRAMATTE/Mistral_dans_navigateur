@@ -1,8 +1,9 @@
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 
 import { installBrowserMock, createToolContext } from './helpers/browser-mock.js';
-import { runTool, runLiveTool, configureLiveTools, runBrowserTask } from '../src/background/browser-agent.js';
+import { runTool, runLiveTool, configureLiveTools, runBrowserTask, parsePlan, detectBrokenPage, SYSTEM_PROMPT, QUESTION_PROMPT } from '../src/background/browser-agent.js';
 import { listSitePermissions } from '../src/shared/site-access.js';
 import { stopAllWorkIndicators } from '../src/background/work-indicator.js';
 
@@ -581,5 +582,454 @@ describe('Agent navigateur - recherche multi-sources', () => {
     assert.strictEqual(targetCall.args[0], 'Tout refuser');
     assert.strictEqual(calls.cdp.length, 2);
     assert.strictEqual(JSON.parse(result.text)[0].text, 'Texte un');
+  });
+});
+
+describe('Agent navigateur - plan numéroté et exécution séquentielle', () => {
+  it('parsePlan extrait les étapes numérotées (formats « 1. » et « 1) »)', () => {
+    assert.deepStrictEqual(
+      parsePlan('Plan :\n1. Ouvrir le site A\n2. Lire le texte\n3) Comparer les prix'),
+      ['Ouvrir le site A', 'Lire le texte', 'Comparer les prix'],
+    );
+    assert.deepStrictEqual(parsePlan('  1.  Première étape  \n2. Deuxième'), ['Première étape', 'Deuxième']);
+  });
+
+  it('parsePlan ignore les textes sans liste numérotée ou à une seule étape', () => {
+    assert.deepStrictEqual(parsePlan('Bonjour, je vais vous aider.'), []);
+    assert.deepStrictEqual(parsePlan('1. Seule étape'), []);
+    assert.deepStrictEqual(parsePlan(''), []);
+    assert.deepStrictEqual(parsePlan(null), []);
+  });
+
+  it('émet le plan puis coche chaque étape après l’action correspondante, dans l’ordre', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
+    const originalFetch = globalThis.fetch;
+    let apiCall = 0;
+    globalThis.fetch = async () => {
+      apiCall += 1;
+      const message = apiCall === 1
+        ? {
+            content: 'Plan :\n1. Ouvrir le site A\n2. Ouvrir le site B',
+            tool_calls: [
+              { id: 'c1', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://a.example/' }) } },
+              { id: 'c2', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://b.example/' }) } },
+            ],
+          }
+        : { content: 'Comparaison terminée.' };
+      return { ok: true, json: async () => ({ choices: [{ message }] }) };
+    };
+
+    const plans = [];
+    const steps = [];
+    try {
+      const final = await runBrowserTask({
+        task: 'Compare A et B',
+        apiKey: 'test',
+        model: 'test',
+        emit() {},
+        shouldStop: () => false,
+        onPlan: (items) => { plans.push(items); calls.events.push('plan'); },
+        onPlanStep: (index) => { steps.push(index); calls.events.push(`step:${index}`); },
+      });
+
+      assert.strictEqual(final, 'Comparaison terminée.');
+      assert.deepStrictEqual(plans, [['Ouvrir le site A', 'Ouvrir le site B']]);
+      assert.deepStrictEqual(steps, [1, 2]);
+      // Séquentialité verrouillée : chaque action termine avant la suivante, et le tick suit l’action
+      assert.deepStrictEqual(calls.events, [
+        'plan',
+        'create:https://a.example/',
+        'step:1',
+        'create:https://b.example/',
+        'step:2',
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('ne coche pas au-delà du nombre d’étapes du plan', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
+    const originalFetch = globalThis.fetch;
+    let apiCall = 0;
+    globalThis.fetch = async () => {
+      apiCall += 1;
+      const message = apiCall === 1
+        ? {
+            content: 'Plan :\n1. Ouvrir A\n2. Ouvrir B',
+            tool_calls: [
+              { id: 'c1', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://a.example/' }) } },
+              { id: 'c2', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://b.example/' }) } },
+              { id: 'c3', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://c.example/' }) } },
+            ],
+          }
+        : { content: 'Terminé.' };
+      return { ok: true, json: async () => ({ choices: [{ message }] }) };
+    };
+
+    const steps = [];
+    try {
+      await runBrowserTask({
+        task: 'Trois onglets',
+        apiKey: 'test',
+        model: 'test',
+        emit() {},
+        shouldStop: () => false,
+        onPlan: () => {},
+        onPlanStep: (index) => steps.push(index),
+      });
+      assert.deepStrictEqual(steps, [1, 2], 'pas de tick au-delà du plan');
+      assert.strictEqual(calls.create.length, 3, 'les 3 actions ont bien été exécutées');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('le prompt système impose le plan numéroté et les actions séquentielles', () => {
+    assert.match(SYSTEM_PROMPT, /plan numéroté/i);
+    assert.match(SYSTEM_PROMPT, /une par une/i);
+    assert.match(SYSTEM_PROMPT, /jamais plusieurs actions en parallèle/i);
+  });
+});
+
+describe('Agent navigateur - ouverture automatique et groupe d’onglets', () => {
+  it('le prompt système impose l’ouverture automatique des onglets multi-sources', () => {
+    assert.match(SYSTEM_PROMPT, /ouvre toi-même les onglets/i);
+    assert.match(SYSTEM_PROMPT, /sans demander de confirmation/i);
+  });
+
+  it('regroupe les onglets ouverts par l’agent dans un groupe nommé « Vibe : … »', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
+    const originalFetch = globalThis.fetch;
+    let apiCall = 0;
+    globalThis.fetch = async () => {
+      apiCall += 1;
+      const message = apiCall === 1
+        ? {
+            content: 'Plan :\n1. Ouvrir A\n2. Ouvrir B',
+            tool_calls: [
+              { id: 'c1', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://a.example/' }) } },
+              { id: 'c2', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://b.example/' }) } },
+            ],
+          }
+        : { content: 'Terminé.' };
+      return { ok: true, json: async () => ({ choices: [{ message }] }) };
+    };
+
+    try {
+      await runBrowserTask({
+        task: 'Compare A et B',
+        apiKey: 'test',
+        model: 'test',
+        emit() {},
+        shouldStop: () => false,
+      });
+
+      const group = calls.tabGroups.find((c) => c.method === 'group');
+      const update = calls.tabGroups.find((c) => c.method === 'update');
+      assert.ok(group, 'groupe créé');
+      assert.deepStrictEqual(group.tabIds, [101, 102], 'les deux onglets ouverts par l’agent');
+      assert.ok(update, 'groupe renommé');
+      assert.strictEqual(update.groupId, 77);
+      assert.strictEqual(update.title, 'Vibe : Compare A et B');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('ne crée pas de groupe pour un seul onglet ouvert', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
+    const originalFetch = globalThis.fetch;
+    let apiCall = 0;
+    globalThis.fetch = async () => {
+      apiCall += 1;
+      const message = apiCall === 1
+        ? { content: '', tool_calls: [{ id: 'c1', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://a.example/' }) } }] }
+        : { content: 'Terminé.' };
+      return { ok: true, json: async () => ({ choices: [{ message }] }) };
+    };
+
+    try {
+      await runBrowserTask({
+        task: 'Ouvre A',
+        apiKey: 'test',
+        model: 'test',
+        emit() {},
+        shouldStop: () => false,
+      });
+      assert.strictEqual(calls.tabGroups.length, 0, 'pas de groupe pour un seul onglet');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('le manifest déclare la permission tabGroups', () => {
+    const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+    assert.ok(manifest.permissions.includes('tabGroups'), 'permission tabGroups présente');
+  });
+});
+
+describe('Agent navigateur - boucle de contrôle', () => {
+  it('detectBrokenPage repère les pages d’erreur et les pages vides', () => {
+    assert.strictEqual(detectBrokenPage('Introuvable\nL’URL demandée est introuvable sur ce serveur.').broken, true);
+    assert.strictEqual(detectBrokenPage('OUPS ! Mauvaise route. On vous remet dans le bon sens ?').broken, true);
+    assert.strictEqual(detectBrokenPage('Error 404 Not Found').broken, true);
+    assert.strictEqual(detectBrokenPage('').broken, true, 'page vide');
+    assert.strictEqual(detectBrokenPage('(page sans texte)').broken, true);
+    assert.strictEqual(detectBrokenPage('Court').broken, false, 'texte court mais réel : pas un motif d’erreur');
+  });
+
+  it('detectBrokenPage laisse passer une page normale, même avec « 404 » loin dans l’article', () => {
+    const article = 'Guide des pneus '.repeat(60) + ' 404 est un code HTTP connu. ' + 'Fin de l’article. '.repeat(20);
+    assert.strictEqual(detectBrokenPage(article).broken, false, 'le motif hors des 800 premiers caractères est ignoré');
+    assert.strictEqual(detectBrokenPage('Liste des pneus 205/55 R16 avec prix et disponibilités pour chaque marque. '.repeat(3)).broken, false);
+  });
+
+  it('get_page_text signale une page en erreur au lieu de transmettre son contenu', async () => {
+    installBrowserMock([{
+      id: 1,
+      url: 'https://shop.example/produit',
+      active: true,
+      pageText: 'Introuvable\nL’URL demandée est introuvable sur ce serveur.',
+    }]);
+    const ctx = createToolContext({ originalTask: 'Vérifie le prix du pneu' });
+
+    const result = await runTool('get_page_text', {}, ctx);
+
+    assert.match(result.text, /PAGE EN ERREUR/, 'avertissement explicite pour le modèle');
+    assert.match(result.text, /ne pas utiliser|N'utilise pas/i);
+    assert.strictEqual(result.error, true);
+    assert.doesNotMatch(result.text, /L’URL demandée est introuvable sur ce serveur\.$/, 'le contenu brut n’est pas transmis tel quel');
+  });
+
+  it('get_page_text transmet normalement une page saine', async () => {
+    installBrowserMock([{
+      id: 1,
+      url: 'https://shop.example/produit',
+      active: true,
+      pageText: 'Pneu Xlent 4Season AS457 en 175/65 R14 : 42,47 €. Stock disponible. Livraison sous 3 jours. Garantie 2 ans.',
+    }]);
+    const ctx = createToolContext({ originalTask: 'Vérifie le prix du pneu' });
+
+    const result = await runTool('get_page_text', {}, ctx);
+
+    assert.doesNotMatch(result.text, /PAGE EN ERREUR/);
+    assert.match(result.text, /42,47 €/);
+  });
+
+  it('le prompt système impose la boucle de contrôle et l’interdiction d’inventer', () => {
+    assert.match(SYSTEM_PROMPT, /boucle de contrôle/i);
+    assert.match(SYSTEM_PROMPT, /n'invente jamais/i);
+    assert.match(SYSTEM_PROMPT, /page active/i, 'lire la page active d’abord');
+    assert.match(SYSTEM_PROMPT, /PAGE EN ERREUR/, 'exploiter le signal de l’outil');
+  });
+});
+
+describe('Agent navigateur - mode Question', () => {
+  it('le prompt Question autorise la lecture et exige ask_user avant d’agir', () => {
+    assert.ok(QUESTION_PROMPT, 'QUESTION_PROMPT exporté');
+    assert.match(QUESTION_PROMPT, /page active|contexte de (la )?page/i, 'mentionne le contexte de page fourni');
+    assert.match(QUESTION_PROMPT, /ignore/i, 'invité à ignorer le contexte si non pertinent');
+    assert.match(QUESTION_PROMPT, /ask_user/, 'exige l’outil ask_user avant toute interaction');
+    assert.match(QUESTION_PROMPT, /avant/i, 'conditionne l’action à la réponse de l’utilisateur');
+    assert.doesNotMatch(QUESTION_PROMPT, /ne peux pas agir/i, 'n’interdit plus toute action');
+  });
+
+  it('fournit les outils à l’API en mode Question (lecture + ask_user)', async () => {
+    installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
+    const originalFetch = globalThis.fetch;
+    const bodies = [];
+    globalThis.fetch = async (url, options) => {
+      bodies.push(JSON.parse(options.body));
+      return { ok: true, json: async () => ({ choices: [{ message: { content: 'Réponse sans outil' } }] }) };
+    };
+    try {
+      const final = await runBrowserTask({
+        task: 'Que voit-on sur cette page ?',
+        apiKey: 'test',
+        model: 'test',
+        mode: 'question',
+        emit() {},
+        shouldStop: () => false,
+      });
+      assert.strictEqual(final, 'Réponse sans outil');
+      assert.strictEqual(bodies.length, 1);
+      assert.ok(Array.isArray(bodies[0].tools), 'outils fournis en mode Question');
+      assert.ok(bodies[0].tools.some((t) => t.function?.name === 'ask_user'), 'ask_user fourni');
+      assert.match(bodies[0].messages[0].content, /ask_user/, 'prompt Question utilisé');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe('Agent navigateur - ask_user', () => {
+  it('pose la question via requestPermission et retourne la réponse', async () => {
+    const requests = [];
+    const ctx = createToolContext({
+      requestPermission: async (request) => {
+        requests.push(request);
+        return { approved: true, answer: 'Bleu' };
+      },
+    });
+    const result = await runTool('ask_user', { question: 'Quelle couleur ?', options: ['Rouge', 'Bleu'] }, ctx);
+    assert.strictEqual(requests.length, 1);
+    assert.strictEqual(requests[0].kind, 'question');
+    assert.strictEqual(requests[0].question, 'Quelle couleur ?');
+    assert.deepStrictEqual(requests[0].options, ['Rouge', 'Bleu']);
+    assert.match(result.text, /Bleu/);
+    assert.match(result.text, /Quelle couleur/);
+  });
+
+  it('ignore les options vides et borne la liste à 6 choix', async () => {
+    const requests = [];
+    const ctx = createToolContext({
+      requestPermission: async (request) => { requests.push(request); return { approved: true, answer: 'x' }; },
+    });
+    await runTool('ask_user', { question: 'Q ?', options: ['a', '', '  ', 'b', 'c', 'd', 'e', 'f', 'g'] }, ctx);
+    assert.deepStrictEqual(requests[0].options, ['a', 'b', 'c', 'd', 'e', 'f']);
+  });
+
+  it('refuse une question vide sans appeler requestPermission', async () => {
+    let called = 0;
+    const ctx = createToolContext({ requestPermission: async () => { called += 1; return { approved: true }; } });
+    const result = await runTool('ask_user', { question: '   ' }, ctx);
+    assert.strictEqual(called, 0);
+    assert.match(result.text, /question/i);
+  });
+
+  it('sans gestionnaire de permission, rapporte la question dans le texte', async () => {
+    const ctx = createToolContext();
+    const result = await runTool('ask_user', { question: 'Quelle couleur ?' }, ctx);
+    assert.match(result.text, /Quelle couleur/);
+  });
+
+  it('sans réponse de l’utilisateur, ne suppose pas et le signale', async () => {
+    const ctx = createToolContext({ requestPermission: async () => ({ approved: false, reason: 'timeout' }) });
+    const result = await runTool('ask_user', { question: 'Quelle couleur ?' }, ctx);
+    assert.match(result.text, /n'a pas répondu/i);
+  });
+
+  it('déclare l’outil ask_user dans les outils API', async () => {
+    const { TOOLS } = await import('../src/background/browser-agent.js');
+    const tool = TOOLS.find((t) => t.function?.name === 'ask_user');
+    assert.ok(tool, 'ask_user déclaré');
+    assert.deepStrictEqual(tool.function.parameters.required, ['question']);
+    assert.ok(tool.function.parameters.properties.options, 'options déclarées');
+  });
+
+  it('le prompt système invite à demander les choix utilisateur via ask_user', () => {
+    assert.match(SYSTEM_PROMPT, /ask_user/);
+  });
+});
+
+describe('Agent navigateur - groupe d’onglets par conversation', () => {
+  function mockFetchTwoOpens() {
+    let apiCall = 0;
+    globalThis.fetch = async () => {
+      apiCall += 1;
+      const message = apiCall === 1
+        ? { content: '', tool_calls: [
+            { id: 'c1', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://a.example/' }) } },
+            { id: 'c2', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://b.example/' }) } },
+          ] }
+        : { content: 'Terminé.' };
+      return { ok: true, json: async () => ({ choices: [{ message }] }) };
+    };
+  }
+
+  it('colore le groupe dès la première ouverture, onglet de départ inclus', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
+    const originalFetch = globalThis.fetch;
+    mockFetchTwoOpens();
+    try {
+      await runBrowserTask({
+        task: 'Compare A et B',
+        apiKey: 'test',
+        model: 'test',
+        tabGroup: { key: 'conv-1', color: 'yellow', groupId: null },
+        sourceTabId: 1,
+        emit() {},
+        shouldStop: () => false,
+      });
+      const groups = calls.tabGroups.filter((c) => c.method === 'group');
+      assert.ok(groups.length >= 1, 'groupe créé');
+      assert.deepStrictEqual(groups[0].tabIds, [101, 1], 'dès la première ouverture : onglet ouvert + onglet de départ');
+      const last = groups[groups.length - 1];
+      assert.deepStrictEqual(last.tabIds, [101, 102, 1], 'le second onglet rejoint le même groupe');
+      const updates = calls.tabGroups.filter((c) => c.method === 'update');
+      const update = updates[updates.length - 1];
+      assert.strictEqual(update.color, 'yellow', 'couleur de la conversation');
+      assert.strictEqual(update.title, 'Vibe : Compare A et B');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('colore les onglets pendant la tâche, avant la réponse finale', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
+    const originalFetch = globalThis.fetch;
+    let apiCall = 0;
+    let groupDuringTask = null;
+    globalThis.fetch = async () => {
+      apiCall += 1;
+      if (apiCall === 2) {
+        // Les outils du premier tour ont déjà tourné : le groupe doit déjà exister
+        groupDuringTask = calls.tabGroups.find((c) => c.method === 'group') ?? null;
+      }
+      const message = apiCall === 1
+        ? { content: '', tool_calls: [{ id: 'c1', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://a.example/' }) } }] }
+        : { content: 'Terminé.' };
+      return { ok: true, json: async () => ({ choices: [{ message }] }) };
+    };
+    try {
+      await runBrowserTask({
+        task: 'Ouvre A',
+        apiKey: 'test',
+        model: 'test',
+        tabGroup: { key: 'conv-2', color: 'orange', groupId: null },
+        sourceTabId: 1,
+        emit() {},
+        shouldStop: () => false,
+      });
+      assert.ok(groupDuringTask, 'groupe créé pendant la tâche, avant la fin');
+      assert.deepStrictEqual(groupDuringTask.tabIds, [101, 1], 'dès la première ouverture');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('réutilise le groupe de la conversation d’un tour à l’autre et rappelle onGroupId', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
+    const originalFetch = globalThis.fetch;
+    const remembered = [];
+    const runOnce = async (tabGroup) => {
+      mockFetchTwoOpens();
+      const before = calls.tabGroups.length;
+      await runBrowserTask({
+        task: 'Compare A et B',
+        apiKey: 'test',
+        model: 'test',
+        tabGroup,
+        sourceTabId: 1,
+        onGroupId: (id) => remembered.push(id),
+        emit() {},
+        shouldStop: () => false,
+      });
+      return calls.tabGroups.slice(before);
+    };
+    try {
+      const firstTurn = await runOnce({ key: 'conv-1', color: 'orange', groupId: null });
+      assert.ok(remembered.length >= 1 && remembered.every((id) => id === 77), 'premier groupe créé (77) et mémorisé à chaque groupement');
+      assert.ok(firstTurn.some((c) => c.method === 'group' && c.groupId === undefined), 'création au premier tour');
+
+      const secondTurn = await runOnce({ key: 'conv-1', color: 'orange', groupId: 77 });
+      const secondGroups = secondTurn.filter((c) => c.method === 'group');
+      assert.ok(secondGroups.length >= 1, 'groupement au second tour');
+      assert.ok(secondGroups.every((c) => c.groupId === 77), 'tous les appels réutilisent le groupe 77');
+      assert.ok(remembered.every((id) => id === 77), 'onGroupId rappelle toujours 77');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

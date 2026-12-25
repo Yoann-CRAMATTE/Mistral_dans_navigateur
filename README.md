@@ -1,6 +1,6 @@
 # Vibe Browser - Extension Chrome/Edge avec assistant Mistral
 
-> **Statut** : V2.0 avec additifs « navigation et permissions », « cookies, pop-ups et recherches multi-sources » et « indicateurs visuels » implémentés — 305 tests automatisés verts ; recette manuelle Chrome/Edge à effectuer
+> **Statut** : V2.0 avec additifs « navigation et permissions », « cookies, pop-ups et recherches multi-sources » et « indicateurs visuels » implémentés, ainsi que les additifs « questions utilisateur (ask_user) », « groupes d'onglets colorés par conversation » et « dictée vocale continue » — 424 tests automatisés verts ; recette manuelle Chrome/Edge à effectuer
 
 **Vibe Browser** est une extension de navigateur (Manifest V3) inspirée des fonctionnalités publiques de *Claude for Chrome*, connectée à l'**API Mistral**. Elle permet de discuter avec un modèle Mistral en streaming, de lire la page active, de faire agir l'assistant sur la page sous contrôle utilisateur, de mémoriser un profil chiffré pour pré-remplir des formulaires, et de générer des documents à partir de modèles personnels.
 
@@ -11,7 +11,7 @@
 | ID | Fonctionnalité | Statut |
 |----|----------------|--------|
 | F1 | Panneau latéral de chat avec streaming SSE | ✅ Implémenté |
-| F2 | Contexte de page (titre, URL, texte, sélection) | ✅ Implémenté |
+| F2 | Contexte de page automatique (titre, URL, texte, sélection, joint à chaque message) | ✅ Implémenté |
 | F3 | Actions sur la page, nouvel onglet et recherche web | ✅ Implémenté |
 | F4 | Accès par site : sites ordinaires autorisés, catégories sensibles avec panneau | ✅ Implémenté |
 | F5 | Popup avec état de connexion et onglet actif | ✅ Implémenté |
@@ -86,6 +86,10 @@ Pour reconstruire le ZIP soi-même : `npm run package` (génère `dist/vibe-brow
 
 > ⚠️ **Important** : La clé API est **secrète**. Ne la partagez jamais. Elle est stockée localement dans votre navigateur.
 
+**Indicateur de connexion** : l'en-tête du panneau affiche l'état réel de la connexion, validé auprès de Mistral (`GET /v1/models`) : « Connecté · N modèles », « Clé invalide », « Non configuré » ou « Vérification impossible », avec infobulle (clé masquée `•••• 1234`). La page Options propose un bouton « Tester la connexion » et un lien direct vers [console.mistral.ai/api-keys](https://console.mistral.ai/api-keys/).
+
+> ℹ️ **Veille OAuth** : Mistral n'offre pas encore d'OAuth public pour les applications tierces (« se connecter avec son compte Mistral ») — la clé API reste le seul moyen d'authentification (déc. 2026). La feature request [mistralai/mistral-vibe#1806](https://github.com/mistralai/mistral-vibe/issues/1806) suit le sujet ; le jour où Mistral ouvre l'OAuth, l'extension pourra basculer de la clé vers une connexion par compte.
+
 ### Plans disponibles
 
 | Plan | Description | Limites |
@@ -109,9 +113,9 @@ Pour reconstruire le ZIP soi-même : `npm run package` (génère `dist/vibe-brow
    - Tapez votre message dans la zone de texte
    - Appuyez sur Entrée ou cliquez sur le bouton d'envoi
 
-3. **Utiliser la page comme contexte** :
-   - Cliquez sur le bouton 📄 "Utiliser cette page"
-   - Le titre, l'URL, le texte et la sélection seront envoyés au modèle
+3. **Contexte de page automatique** :
+   - La fenêtre active (titre, URL, texte, sélection) est jointe à chaque message, dans les deux modes
+   - Le modèle l'utilise quand c'est pertinent et l'ignore pour les questions sur l'application
 
 4. **Actions proposées** :
    - Navigation, lecture et recherche : autorisées sur les sites ordinaires, sans panneau.
@@ -119,9 +123,19 @@ Pour reconstruire le ZIP soi-même : `npm run package` (génère `dist/vibe-brow
    - Commande, paiement, envoi ou suppression : **une confirmation séparée est demandée au moment de l'action**, même si tu l'avais déjà mentionnée.
    - Site sensible : une carte permet d'autoriser une fois, toujours, ou de refuser.
 
+5. **Questions de l'assistant (ask_user)** :
+   - Quand un choix dépend de tes préférences (couleur, modèle, taille…), l'assistant affiche une **carte question** dans le panneau : choix à sélectionner, option « Autre… » avec champ libre, bouton « Répondre ».
+   - Ta réponse lui revient comme résultat d'outil : il agit ensuite selon elle, sans jamais la deviner.
+   - En mode **Question**, la lecture de la page est libre, mais toute interaction (clic, saisie, navigation, ouverture d'onglet) exige d'abord une question via cette carte ; il agit ensuite selon ta réponse. Limite assumée : ce verrou est inscrit dans le prompt, pas bloqué techniquement.
+   - La carte attend ta réponse 5 minutes (contre 60 s pour une permission) ; sans réponse, l'assistant le signale et ne suppose rien.
+
+6. **Dictée vocale (micro)** :
+   - Sans clé API, la dictée utilise la reconnaissance vocale du navigateur en **mode continu** : les pauses ne coupent plus, et le texte s'affiche **au fur et à mesure** dans la zone de saisie. Si le navigateur termine la session (silence long), elle est relancée automatiquement ; un second clic sur le micro arrête et valide le texte.
+   - Avec clé API, l'audio est enregistré puis transcrit par Voxtral au moment de l'arrêt.
+
 À la réouverture d'une conversation, le fil revient automatiquement tout en bas, sur le dernier message. Si vous remontez pendant la lecture, un petit bouton rond avec une flèche vers le bas apparaît dans la discussion ; un clic ramène tout le fil en bas. Tant que vous lisez plus haut, les nouveaux messages ne forcent pas le scroll automatique.
 
-Pendant une demande, la bulle Vibe affiche « Vibe écrit… », le bouton Stop, l'heure d'envoi et un chronomètre discret : `En cours : 1,3 s`, actualisé cinq fois par seconde sans forcer le scroll. À la réponse finale, le chronomètre s'arrête et disparaît : seul « En cours » s'affiche pendant la génération, le total persistant a été supprimé. Il s'arrête également sur erreur, arrêt manuel, changement de conversation ou déconnexion. Un chat pixel reste perché sur le coin haut-droit de la bulle : pendant l'attente, il tapote de la patte et remue la queue ; une fois la réponse arrivée, il ferme les yeux et des Z en pixel apparaissent au-dessus de lui. Il rejoint la nouvelle bulle à la demande suivante. Le mode « réduire les animations » fige ces mouvements. Le bouton Stop reste visible et cliquable pendant tout le streaming : il abandonne la requête Mistral ou annule la session de l'hôte local, y compris pendant une confirmation ou le chargement des réglages. La bulle et l'historique reçoivent le même texte final `Arrêté.`, avec ou sans fragment. Chaque tour porte un identifiant `turnId` propagé de la sidebar à l'hôte natif : les chunks, fins et résultats d'outils d'un tour ancien sont ignorés. Stop répond immédiatement `Arrêté.` à l'hôte, mais un outil déjà en vol termine sa promise ; un outil en transit pendant l'annulation est acquitté `Arrêté.` sans être exécuté, pour débloquer l'appel MCP côté hôte ; tout nouvel envoi est refusé (« Réessayez ») tant qu'il peut encore utiliser le contexte partagé, même après une déconnexion qui réinitialise l'état local. Limite assumée : un clic ou une navigation déjà commencé peut finir ses effets, il n'est pas annulé rétroactivement. Une nouvelle conversation envoie `END`, réactive la saisie et invalide l'ancienne tâche, comme une déconnexion. Sous chaque bulle, l'heure et les boutons d'action (Copier, Recommencer) sont alignés sur une seule ligne, avec le chronomètre « En cours » pendant la génération uniquement. Un second chat veille sur la zone de saisie : le chat blanc officiel Mistral (GIF animé) est perché sur le coin haut-droit de l'encadré de saisie ; il s'anime au focus et à la frappe, et s'immobilise avec des Z pixel quand le champ perd le focus (contour sombre automatique sur thème clair). La barre de saisie utilise des boutons icônes : un éclair pour le mode (Automatique / Question) et une pilule avec l'icône officielle du modèle et son nom (Mistral Medium / Small / Large) ; chaque bouton ouvre un menu large avec noms complets, descriptions et coche sur le choix actif, refermable par Échap ou clic extérieur. Les choix sont mémorisés et appliqués à l'envoi suivant. Un petit son délicat signale la fin de chaque réponse (désactivable dans les Options, débloqué au premier envoi). Le panneau s'adapte à la largeur du volet latéral, sans bande latérale.
+Pendant une demande, la bulle Vibe affiche « Vibe écrit… », le bouton Stop, l'heure d'envoi et un chronomètre discret : `En cours : 1,3 s`, actualisé cinq fois par seconde sans forcer le scroll. À la réponse finale, le chronomètre s'arrête et disparaît : seul « En cours » s'affiche pendant la génération, le total persistant a été supprimé. Il s'arrête également sur erreur, arrêt manuel, changement de conversation ou déconnexion. Un chat pixel anime la case de saisie : au repos il dort dans le coin droit avec des Z animés ; pendant la frappe il lève la tête et regarde (il se rendort quelques secondes après la dernière touche si le champ est vide, ou dès que le champ perd le focus) ; à l'envoi il se met à quatre pattes (vue de profil) et patrouille depuis le coin droit, avec une activité tirée au sort à chaque mission (marche, course, saut, creusage, chasse à la souris ou au papillon, balle, marche fière, rampe, somnambule — liste extensible) et un décor pixel art qui défile derrière lui (oiseau, sapins ou fleurs) ; à la fin il revient en douceur se coucher dans le coin droit. Le mode « réduire les animations » fige ces mouvements et masque le décor. Le bouton Stop reste visible et cliquable pendant tout le streaming : il abandonne la requête Mistral ou annule la session de l'hôte local, y compris pendant une confirmation ou le chargement des réglages. La bulle et l'historique reçoivent le même texte final `Arrêté.`, avec ou sans fragment. Chaque tour porte un identifiant `turnId` propagé de la sidebar à l'hôte natif : les chunks, fins et résultats d'outils d'un tour ancien sont ignorés. Stop répond immédiatement `Arrêté.` à l'hôte, mais un outil déjà en vol termine sa promise ; un outil en transit pendant l'annulation est acquitté `Arrêté.` sans être exécuté, pour débloquer l'appel MCP côté hôte ; tout nouvel envoi est refusé (« Réessayez ») tant qu'il peut encore utiliser le contexte partagé, même après une déconnexion qui réinitialise l'état local. Limite assumée : un clic ou une navigation déjà commencé peut finir ses effets, il n'est pas annulé rétroactivement. Une nouvelle conversation envoie `END`, réactive la saisie et invalide l'ancienne tâche, comme une déconnexion. Sous chaque bulle, l'heure et les boutons d'action (Copier, Recommencer) sont alignés sur une seule ligne, avec le chronomètre « En cours » pendant la génération uniquement. La barre de saisie utilise des boutons icônes : un éclair pour le mode (Automatique / Question) et une pilule avec l'icône officielle du modèle et son nom (Mistral Medium / Small / Large) ; chaque bouton ouvre un menu large avec noms complets, descriptions et coche sur le choix actif, refermable par Échap ou clic extérieur. Les choix sont mémorisés et appliqués à l'envoi suivant. Un petit son délicat signale la fin de chaque réponse (désactivable dans les Options, débloqué au premier envoi). Les réponses rendent le markdown courant — gras, italique, code en ligne et tableaux — et le message est re-rendu en entier à la fin du streaming pour que la mise en forme ne dépende pas du découpage des fragments. Le panneau s'adapte à la largeur du volet latéral, sans bande latérale.
 
 ### Remplissage de Formulaires (F8)
 
@@ -167,6 +181,12 @@ Les workflows à haut risque (commande, paiement, suppression, envoi) demandent 
 L'assistant peut travailler sur **5 onglets maximum par tâche** : il liste les onglets avec `list_tabs` puis cible chacun avec le paramètre `tabId`. Il peut aussi utiliser `open_tab` pour ouvrir une adresse dans un nouvel onglet et `search_web` pour lancer une recherche Bing, Google ou DuckDuckGo, **sans lire l'onglet source**. Pour `navigate`, c'est l'URL de destination qui est évaluée : on peut donc quitter GitHub ou une banque pour aller sur Bing sans lire la page d'origine. Si la demande impose **un nouvel onglet pour chaque site**, même un appel `navigate` du modèle est converti en ouverture de nouvel onglet ; une interdiction explicite de nouvel onglet reste respectée.
 
 L'outil `research_sources` accepte une requête `{{query}}` et **1 à 5 URLs HTTP(S)**. Il ouvre les sources séquentiellement, traite leurs cookies et leurs pop-ups avant chaque lecture, laisse les onglets ouverts et retourne leurs textes au modèle pour produire un tableau comparatif. Chaque source reste soumise aux règles d'accès et au screening S13.
+
+**Ouverture automatique et organisation** : si une demande implique de consulter ou comparer plusieurs sources, l'assistant ouvre lui-même les onglets nécessaires (`research_sources` / `open_tab`), sans confirmation préalable — ouvrir des onglets pour lire est une action passive. Les onglets de la discussion sont **regroupés dans un groupe d'onglets coloré** « Vibe : … » (permission `tabGroups`) : chaque conversation reçoit sa couleur (orange, jaune, rouge, vert, bleu…), l'onglet de départ y est inclus, chaque onglet ouvert par l'assistant rejoint le groupe **dès sa création** (pendant la tâche) et le groupe est réutilisé d'un message à l'autre.
+
+**Boucle de contrôle** : après chaque ouverture ou navigation, l'assistant vérifie que la page a réellement chargé : une page 404, « Introuvable », « Mauvaise route » ou « Accès refusé » est détectée et signalée au modèle comme inexploitable, qui doit réessayer via `search_web` plutôt que d'inventer une adresse. Avant sa réponse finale, il vérifie que la demande est réellement satisfaite et s'appuie d'abord sur la page active. Ces règles valent pour les deux moteurs (prompt système de l'API, contexte et descriptions d'outils de l'hôte local).
+
+**Plan numéroté et actions séquentielles** : pour toute tâche multi-étapes, le modèle annonce un **plan numéroté** affiché en checklist dans la bulle, qui se coche étape par étape (une étape = un appel d'outil). Les actions modifiant le navigateur sont **toujours exécutées une par une, dans l'ordre, en attendant le résultat de chacune** — jamais en parallèle, même entre onglets ; seule la lecture de plusieurs pages peut être parallélisée. Cette séquentialité est verrouillée par un test.
 
 Le moteur local expose également `open_tab` et `list_tabs` via son serveur MCP. Au premier message d'une session ou lors d'un changement de conversation, les 10 derniers échanges et les documents sont transmis comme contexte, avec un étiquetage qui les distingue de la nouvelle instruction. Les messages suivants utilisent la session Vibe existante sans dupliquer l'historique.
 
@@ -323,7 +343,7 @@ npm run test:actions
 
 ### Tests implémentés
 
-État vérifié : **305 tests sur 305 passent** avec `npm run test:all`. La syntaxe des 53 fichiers JS/MJS, les JSON, les identifiants HTML, les références locales, le CSS et `git diff --check` sont également validés. Il s'agit de tests unitaires, d'intégration simulée et d'une recette Chrome headless sur une fixture DOM, pas d'une mesure de couverture ni de la recette complète sur les sites réels dans Chrome/Edge.
+État vérifié : **424 tests sur 424 passent** avec `npm run test:all`. La syntaxe des 53 fichiers JS/MJS, les JSON, les identifiants HTML, les références locales, le CSS et `git diff --check` sont également validés. Il s'agit de tests unitaires, d'intégration simulée et d'une recette Chrome headless sur une fixture DOM, pas d'une mesure de couverture ni de la recette complète sur les sites réels dans Chrome/Edge.
 
 | Module | Tests | Couverture |
 |--------|-------|------------|
@@ -423,9 +443,8 @@ Vibe: "La capitale de la France est Paris."
 ### Exemple 2 : Utilisation du contexte page
 
 1. Sur une page Wikipedia sur le chat
-2. Cliquez sur "Utiliser cette page"
-3. Demandez : "Résumé-moi cette page en 3 points"
-4. Vibe vous donnera un résumé basé sur le contenu de la page
+2. Demandez : "Résume-moi cette page en 3 points"
+3. Vibe vous donne un résumé basé sur le contenu de la page, jointe automatiquement au message
 
 ### Exemple 3 : Remplissage de formulaire
 
