@@ -5,7 +5,7 @@
  */
 
 import { sendLocal, resetLocal, stopLocal } from './local-engine.js';
-import { runBrowserTask, configureLiveTools } from './browser-agent.js';
+import { runBrowserTask, configureLiveTools, groupLiveTabs } from './browser-agent.js';
 import { formatPageContext } from '../shared/page-context.js';
 import { startWorkIndicator, stopWorkIndicator, stopAllWorkIndicators } from './work-indicator.js';
 import {
@@ -28,6 +28,7 @@ import {
   clearSitePermissions,
 } from '../shared/site-access.js';
 import { createPermissionBroker } from '../shared/permission-broker.js';
+import { ensureAssignment } from '../shared/tab-groups.js';
 import {
   createSchedule,
   alarmName,
@@ -110,6 +111,30 @@ function requestUserPermission(request) {
   // Une question utilisateur (carte à choix) attend plus longtemps qu'une permission.
   const timeoutMs = request?.kind === 'question' ? 300000 : undefined;
   return permissionBroker.request(chatPort, request, timeoutMs);
+}
+
+// Groupe d'onglets coloré par conversation : chaque discussion a sa couleur
+// (orange, jaune, rouge…), mémorisée en session avec l'id de son groupe.
+export async function conversationTabGroup(message) {
+  const key = String(message?.conversationId ?? 'default');
+  const stored = await chrome.storage.session.get('vibeConversationGroups');
+  const { map, assignment, created } = ensureAssignment(stored.vibeConversationGroups ?? {}, key);
+  if (created) await chrome.storage.session.set({ vibeConversationGroups: map });
+  return { key, color: assignment.color, groupId: assignment.groupId ?? null };
+}
+
+export async function rememberGroupId(key, groupId) {
+  const stored = await chrome.storage.session.get('vibeConversationGroups');
+  const map = stored.vibeConversationGroups ?? {};
+  if (!map[key]) return;
+  map[key] = { ...map[key], groupId };
+  await chrome.storage.session.set({ vibeConversationGroups: map });
+}
+
+/** Onglet actif au moment de l'envoi : l'onglet de départ de la discussion. */
+export async function activeSourceTabId() {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  return tab?.id ?? null;
 }
 
 /**
@@ -1502,11 +1527,20 @@ chrome.runtime.onConnect.addListener((port) => {
           case 'MESSAGE': {
             const generation = ++agentGeneration;
             agentStop = false;
+            // Groupe d'onglets coloré par conversation (onglet de départ inclus)
+            const tabGroup = await conversationTabGroup(message);
+            const sourceTabId = await activeSourceTabId();
             // Moteur local (prototype) : pas de clé API, la réponse vient de Vibe via l'hôte natif
             const { engine } = await chrome.storage.local.get('engine');
             if (stopPendingAgentMessage(port, generation)) break;
             if (engine === 'local') {
-              configureLiveTools({ requestPermission: requestUserPermission, originalTask: message.content });
+              configureLiveTools({
+                requestPermission: requestUserPermission,
+                originalTask: message.content,
+                tabGroup,
+                sourceTabId,
+                onGroupId: (groupId) => rememberGroupId(tabGroup.key, groupId),
+              });
               sendLocal(message.content, {
                 conversationId: message.conversationId ?? null,
                 history: message.history ?? [],
@@ -1515,10 +1549,14 @@ chrome.runtime.onConnect.addListener((port) => {
                 mode: message.mode ?? null,
                 onChunk: (chunk) => postAgentMessage(port, generation, { type: 'CHUNK', chunk }),
                 onDone: (full) => {
-                  stopAllWorkIndicators().then(() => postAgentMessage(port, generation, { type: 'COMPLETE', response: full }));
+                  void groupLiveTabs().catch(() => {}).finally(() => {
+                    stopAllWorkIndicators().then(() => postAgentMessage(port, generation, { type: 'COMPLETE', response: full }));
+                  });
                 },
                 onError: (e) => {
-                  stopAllWorkIndicators().then(() => postAgentMessage(port, generation, { type: 'ERROR', error: e.message }));
+                  void groupLiveTabs().catch(() => {}).finally(() => {
+                    stopAllWorkIndicators().then(() => postAgentMessage(port, generation, { type: 'ERROR', error: e.message }));
+                  });
                 },
               });
               break;
@@ -1539,6 +1577,9 @@ chrome.runtime.onConnect.addListener((port) => {
               model: message.model || AGENT_MODEL,
               allowTools: true,
               mode: message.mode ?? null,
+              tabGroup,
+              sourceTabId,
+              onGroupId: (groupId) => rememberGroupId(tabGroup.key, groupId),
               emit: (text) => postAgentMessage(port, generation, { type: 'CHUNK', chunk: text + '\n' }),
               shouldStop: () => agentStop,
               signal: abort.signal,
@@ -1559,6 +1600,7 @@ chrome.runtime.onConnect.addListener((port) => {
             agentStop = true;
             agentAbort?.abort();
             stopLocal();
+            void groupLiveTabs().catch(() => {});
             permissionBroker.disconnect(port);
             void stopAllWorkIndicators();
             break;

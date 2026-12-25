@@ -922,3 +922,77 @@ describe('Agent navigateur - ask_user', () => {
     assert.match(SYSTEM_PROMPT, /ask_user/);
   });
 });
+
+describe('Agent navigateur - groupe d’onglets par conversation', () => {
+  function mockFetchTwoOpens() {
+    let apiCall = 0;
+    globalThis.fetch = async () => {
+      apiCall += 1;
+      const message = apiCall === 1
+        ? { content: '', tool_calls: [
+            { id: 'c1', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://a.example/' }) } },
+            { id: 'c2', function: { name: 'open_tab', arguments: JSON.stringify({ url: 'https://b.example/' }) } },
+          ] }
+        : { content: 'Terminé.' };
+      return { ok: true, json: async () => ({ choices: [{ message }] }) };
+    };
+  }
+
+  it('colore le groupe avec la couleur de la conversation et inclut l’onglet de départ', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
+    const originalFetch = globalThis.fetch;
+    mockFetchTwoOpens();
+    try {
+      await runBrowserTask({
+        task: 'Compare A et B',
+        apiKey: 'test',
+        model: 'test',
+        tabGroup: { key: 'conv-1', color: 'yellow', groupId: null },
+        sourceTabId: 1,
+        emit() {},
+        shouldStop: () => false,
+      });
+      const group = calls.tabGroups.find((c) => c.method === 'group');
+      const update = calls.tabGroups.find((c) => c.method === 'update');
+      assert.ok(group, 'groupe créé');
+      assert.deepStrictEqual(group.tabIds, [101, 102, 1], 'onglets ouverts + onglet de départ');
+      assert.ok(update, 'groupe renommé');
+      assert.strictEqual(update.color, 'yellow', 'couleur de la conversation');
+      assert.strictEqual(update.title, 'Vibe : Compare A et B');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('réutilise le groupe existant de la conversation et rappelle onGroupId', async () => {
+    const { calls } = installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
+    const originalFetch = globalThis.fetch;
+    const remembered = [];
+    const runOnce = async (tabGroup) => {
+      mockFetchTwoOpens();
+      await runBrowserTask({
+        task: 'Compare A et B',
+        apiKey: 'test',
+        model: 'test',
+        tabGroup,
+        sourceTabId: 1,
+        onGroupId: (id) => remembered.push(id),
+        emit() {},
+        shouldStop: () => false,
+      });
+    };
+    try {
+      await runOnce({ key: 'conv-1', color: 'orange', groupId: null });
+      assert.deepStrictEqual(remembered, [77], 'premier groupe créé et mémorisé');
+
+      await runOnce({ key: 'conv-1', color: 'orange', groupId: 77 });
+      const groupCalls = calls.tabGroups.filter((c) => c.method === 'group');
+      assert.strictEqual(groupCalls.length, 2);
+      assert.strictEqual(groupCalls[1].groupId, 77, 'second tour ajoute au groupe existant');
+      assert.deepStrictEqual(remembered, [77, 77]);
+      assert.strictEqual(calls.tabGroups.filter((c) => c.method === 'update').length, 2);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});

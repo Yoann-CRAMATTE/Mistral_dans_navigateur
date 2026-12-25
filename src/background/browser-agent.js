@@ -3,6 +3,7 @@
 // Le curseur est montré avant chaque clic. Le débogage Chrome ne s'active que pour une action.
 import { detectInjectionLocally, screenContent } from '../shared/prompt-guard.js';
 import { canAddTab } from '../shared/tabs.js';
+import { groupTitle } from '../shared/tab-groups.js';
 import { buildSearchUrl } from '../shared/navigation.js';
 import { evaluateActionPolicy } from '../shared/action-policy.js';
 import { getSiteAccessDecision, setSitePermission } from '../shared/site-access.js';
@@ -648,14 +649,18 @@ export async function runTool(name, args, ctx) {
  * Exécute un outil pour le moteur local (serveur MCP de Vibe), hors boucle Mistral.
  * Le débogage est détaché après chaque appel ; la dernière capture reste disponible pour un clic.
  */
-const liveCtx = { session: { attached: false }, shot: null, originalTask: '', apiKey: '', tabIds: new Set(), requestPermission: null };
+const liveCtx = { session: { attached: false }, shot: null, originalTask: '', apiKey: '', tabIds: new Set(), requestPermission: null, tabGroupColor: null, tabGroupId: null, sourceTabId: null, onGroupId: null };
 let livePermissionHandler = null;
 
 /** Configure le contexte du moteur local sans modifier son client MCP. */
-export function configureLiveTools({ requestPermission = null, originalTask = '' } = {}) {
+export function configureLiveTools({ requestPermission = null, originalTask = '', tabGroup = null, sourceTabId = null, onGroupId = null } = {}) {
   livePermissionHandler = requestPermission;
   liveCtx.originalTask = originalTask;
   liveCtx.tabIds = new Set();
+  liveCtx.tabGroupColor = tabGroup?.color ?? null;
+  liveCtx.tabGroupId = tabGroup?.groupId ?? null;
+  liveCtx.sourceTabId = sourceTabId;
+  liveCtx.onGroupId = onGroupId;
   liveCtx.cookieConsentDone = new Set();
   liveCtx.shot = null;
 }
@@ -715,14 +720,15 @@ export function parsePlan(text) {
  * @param {object} o { task, history, apiKey, model, emit(text), shouldStop(), signal, onPlan(items), onPlanStep(index) }
  * @returns {Promise<string>} la réponse finale (déjà envoyée par emit)
  */
-export async function runBrowserTask({ task, history = [], apiKey, model, allowTools = true, mode = null, emit, shouldStop, signal, onRecord = null, requestPermission = null, onPlan = null, onPlanStep = null }) {
+export async function runBrowserTask({ task, history = [], apiKey, model, allowTools = true, mode = null, tabGroup = null, sourceTabId = null, onGroupId = null, emit, shouldStop, signal, onRecord = null, requestPermission = null, onPlan = null, onPlanStep = null }) {
   const stopRequested = () => shouldStop() || signal?.aborted === true;
   const messages = [
     { role: 'system', content: mode === 'question' || !allowTools ? QUESTION_PROMPT : SYSTEM_PROMPT },
     ...history.slice(-10).filter(m => typeof m.content === 'string'),
     { role: 'user', content: task }
   ];
-  const ctx = { session: { attached: false }, shot: null, originalTask: task, apiKey, onRecord, tabIds: new Set(), requestPermission };
+  const ctx = { session: { attached: false }, shot: null, originalTask: task, apiKey, onRecord, tabIds: new Set(), requestPermission,
+    tabGroupColor: tabGroup?.color ?? null, tabGroupId: tabGroup?.groupId ?? null, sourceTabId, onGroupId };
   let planItems = null;
   let toolCallsDone = 0;
   try {
@@ -798,25 +804,39 @@ export async function runBrowserTask({ task, history = [], apiKey, model, allowT
 }
 
 /**
- * Regroupe les onglets ouverts par l'agent dans un groupe nommé « Vibe : … »
- * pour les distinguer des onglets personnels de l'utilisateur.
- * Au moins 2 onglets sont nécessaires ; les onglets fermés entre-temps sont ignorés.
+ * Regroupe les onglets de la tâche dans le groupe coloré de la conversation
+ * (« Vibe : … »), onglet de départ inclus, pour les distinguer des onglets
+ * personnels. Au moins 2 onglets sont nécessaires ; les onglets fermés
+ * entre-temps sont ignorés. Le groupe existant de la conversation est réutilisé.
  */
 async function groupTaskTabs(ctx) {
-  if (!ctx.tabIds || ctx.tabIds.size < 2 || !chrome.tabGroups?.group) return;
+  if (!chrome.tabGroups?.group) return;
+  const ids = new Set(ctx.tabIds || []);
+  if (ctx.sourceTabId != null) ids.add(ctx.sourceTabId);
+  if (ids.size < 2) return;
   try {
     const existing = [];
-    for (const tabId of ctx.tabIds) {
+    for (const tabId of ids) {
       const tab = await chrome.tabs.get(tabId).catch(() => null);
       if (tab) existing.push(tabId);
     }
     if (existing.length < 2) return;
-    const groupId = await chrome.tabGroups.group({ tabIds: existing });
-    const label = String(ctx.originalTask || '').replace(/\s+/g, ' ').trim().slice(0, 40);
-    await chrome.tabGroups.update(groupId, { title: label ? `Vibe : ${label}` : 'Vibe', color: 'orange' });
+    let groupId = ctx.tabGroupId ?? null;
+    if (groupId != null && chrome.tabGroups.get) {
+      const known = await chrome.tabGroups.get(groupId).catch(() => null);
+      if (!known) groupId = null;
+    }
+    groupId = await chrome.tabGroups.group(groupId != null ? { groupId, tabIds: existing } : { tabIds: existing });
+    await chrome.tabGroups.update(groupId, { title: groupTitle(ctx.originalTask), color: ctx.tabGroupColor || 'orange' });
+    if (typeof ctx.onGroupId === 'function') await ctx.onGroupId(groupId);
   } catch (error) {
     console.warn('Groupement des onglets impossible :', error?.message);
   }
+}
+
+/** Regroupe les onglets touchés par le moteur local (fin de tour, arrêt). */
+export async function groupLiveTabs() {
+  await groupTaskTabs(liveCtx);
 }
 
 function describe(name, args) {

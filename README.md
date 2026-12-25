@@ -1,6 +1,6 @@
 # Vibe Browser - Extension Chrome/Edge avec assistant Mistral
 
-> **Statut** : V2.0 avec additifs « navigation et permissions », « cookies, pop-ups et recherches multi-sources » et « indicateurs visuels » implémentés, ainsi que l'additif « questions utilisateur (ask_user) » — 406 tests automatisés verts ; recette manuelle Chrome/Edge à effectuer
+> **Statut** : V2.0 avec additifs « navigation et permissions », « cookies, pop-ups et recherches multi-sources » et « indicateurs visuels » implémentés, ainsi que les additifs « questions utilisateur (ask_user) » et « groupes d'onglets colorés par conversation » — 416 tests automatisés verts ; recette manuelle Chrome/Edge à effectuer
 
 **Vibe Browser** est une extension de navigateur (Manifest V3) inspirée des fonctionnalités publiques de *Claude for Chrome*, connectée à l'**API Mistral**. Elle permet de discuter avec un modèle Mistral en streaming, de lire la page active, de faire agir l'assistant sur la page sous contrôle utilisateur, de mémoriser un profil chiffré pour pré-remplir des formulaires, et de générer des documents à partir de modèles personnels.
 
@@ -178,7 +178,7 @@ L'assistant peut travailler sur **5 onglets maximum par tâche** : il liste les 
 
 L'outil `research_sources` accepte une requête `{{query}}` et **1 à 5 URLs HTTP(S)**. Il ouvre les sources séquentiellement, traite leurs cookies et leurs pop-ups avant chaque lecture, laisse les onglets ouverts et retourne leurs textes au modèle pour produire un tableau comparatif. Chaque source reste soumise aux règles d'accès et au screening S13.
 
-**Ouverture automatique et organisation** : si une demande implique de consulter ou comparer plusieurs sources, l'assistant ouvre lui-même les onglets nécessaires (`research_sources` / `open_tab`), sans confirmation préalable — ouvrir des onglets pour lire est une action passive. Les onglets ouverts par l'agent sont **regroupés dans un groupe d'onglets nommé** « Vibe : … » (permission `tabGroups`) \1
+**Ouverture automatique et organisation** : si une demande implique de consulter ou comparer plusieurs sources, l'assistant ouvre lui-même les onglets nécessaires (`research_sources` / `open_tab`), sans confirmation préalable — ouvrir des onglets pour lire est une action passive. Les onglets de la discussion sont **regroupés dans un groupe d'onglets coloré** « Vibe : … » (permission `tabGroups`) : chaque conversation reçoit sa couleur (orange, jaune, rouge, vert, bleu…), l'onglet de départ y est inclus et le groupe est réutilisé d'un message à l'autre.
 
 **Boucle de contrôle** : après chaque ouverture ou navigation, l'assistant vérifie que la page a réellement chargé : une page 404, « Introuvable », « Mauvaise route » ou « Accès refusé » est détectée et signalée au modèle comme inexploitable, qui doit réessayer via `search_web` plutôt que d'inventer une adresse. Avant sa réponse finale, il vérifie que la demande est réellement satisfaite et s'appuie d'abord sur la page active. Ces règles valent pour les deux moteurs (prompt système de l'API, contexte et descriptions d'outils de l'hôte local).
 
@@ -339,7 +339,7 @@ npm run test:actions
 
 ### Tests implémentés
 
-État vérifié : **305 tests sur 305 passent** avec `npm run test:all`. La syntaxe des 53 fichiers JS/MJS, les JSON, les identifiants HTML, les références locales, le CSS et `git diff --check` sont également validés. Il s'agit de tests unitaires, d'intégration simulée et d'une recette Chrome headless sur une fixture DOM, pas d'une mesure de couverture ni de la recette complète sur les sites réels dans Chrome/Edge.
+État vérifié : **416 tests sur 416 passent** avec `npm run test:all`. La syntaxe des 53 fichiers JS/MJS, les JSON, les identifiants HTML, les références locales, le CSS et `git diff --check` sont également validés. Il s'agit de tests unitaires, d'intégration simulée et d'une recette Chrome headless sur une fixture DOM, pas d'une mesure de couverture ni de la recette complète sur les sites réels dans Chrome/Edge.
 
 | Module | Tests | Couverture |
 |--------|-------|------------|

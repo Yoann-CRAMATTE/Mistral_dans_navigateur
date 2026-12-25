@@ -339,3 +339,30 @@ describe('Service worker - contexte de page automatique', () => {
     assert.strictEqual(swModule.buildTaskWithContext('Q', [], { title: 'Seul un titre' }), 'Q');
   });
 });
+
+describe('Service worker - groupes d’onglets par conversation', () => {
+  it('attribue une couleur différente à chaque conversation et la mémorise', async () => {
+    const first = await swModule.conversationTabGroup({ conversationId: 'conv-A' });
+    assert.strictEqual(first.key, 'conv-A');
+    assert.strictEqual(first.color, 'orange');
+    assert.strictEqual(first.groupId, null);
+
+    const second = await swModule.conversationTabGroup({ conversationId: 'conv-B' });
+    assert.strictEqual(second.color, 'yellow', 'deuxième conversation : couleur suivante');
+
+    const again = await swModule.conversationTabGroup({ conversationId: 'conv-A' });
+    assert.strictEqual(again.color, 'orange', 'même couleur retrouvée');
+    assert.strictEqual(again.groupId, null);
+  });
+
+  it('rememberGroupId mémorise le groupe pour les tours suivants', async () => {
+    await swModule.conversationTabGroup({ conversationId: 'conv-C' });
+    await swModule.rememberGroupId('conv-C', 77);
+    const result = await swModule.conversationTabGroup({ conversationId: 'conv-C' });
+    assert.strictEqual(result.groupId, 77);
+  });
+
+  it('activeSourceTabId renvoie l’onglet actif', async () => {
+    assert.strictEqual(await swModule.activeSourceTabId(), 1);
+  });
+});

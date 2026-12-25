@@ -24,6 +24,8 @@ export function installBrowserMock(initialTabs = [], { pageTextByUrl = {}, conse
   const tabs = initialTabs.map((tab) => ({ ...tab }));
   const stores = { local: {}, session: {} };
   const calls = { create: [], update: [], cdp: [], scripting: [], events: [], tabGroups: [] };
+  let nextGroupId = 77;
+  const knownGroups = new Set();
   const consentReads = new Map();
   const popupReads = new Map();
   const clearConsent = (tab) => {
@@ -165,7 +167,15 @@ export function installBrowserMock(initialTabs = [], { pageTextByUrl = {}, conse
     tabGroups: {
       async group(options) {
         calls.tabGroups.push({ method: 'group', ...options });
-        return 77;
+        if (options.groupId != null) return options.groupId;
+        const id = nextGroupId++;
+        knownGroups.add(id);
+        return id;
+      },
+      async get(groupId) {
+        calls.tabGroups.push({ method: 'get', groupId });
+        if (!knownGroups.has(Number(groupId))) throw new Error('Groupe introuvable');
+        return { id: Number(groupId) };
       },
       async update(groupId, options) {
         calls.tabGroups.push({ method: 'update', groupId, ...options });
