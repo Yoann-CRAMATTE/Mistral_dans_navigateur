@@ -813,10 +813,14 @@ export async function runBrowserTask({ task, history = [], apiKey, model, allowT
  * entre-temps sont ignorés. Le groupe existant de la conversation est réutilisé.
  */
 async function groupTaskTabs(ctx) {
-  if (!chrome.tabGroups?.group) return;
+  if (!chrome.tabGroups?.group) {
+    console.warn('[Vibe] Groupement impossible : API chrome.tabGroups absente.');
+    return;
+  }
   const ids = new Set(ctx.tabIds || []);
   if (ctx.sourceTabId != null) ids.add(ctx.sourceTabId);
   if (ids.size < 2) return;
+  console.info('[Vibe] Groupement onglets :', [...ids], 'couleur :', ctx.tabGroupColor || 'orange', 'groupe existant :', ctx.tabGroupId ?? null);
   try {
     const existing = [];
     for (const tabId of ids) {
@@ -832,9 +836,10 @@ async function groupTaskTabs(ctx) {
     groupId = await chrome.tabGroups.group(groupId != null ? { groupId, tabIds: existing } : { tabIds: existing });
     ctx.tabGroupId = groupId;
     await chrome.tabGroups.update(groupId, { title: groupTitle(ctx.originalTask), color: ctx.tabGroupColor || 'orange' });
+    console.info('[Vibe] Groupe appliqué :', groupId, 'onglets :', existing);
     if (typeof ctx.onGroupId === 'function') await ctx.onGroupId(groupId);
   } catch (error) {
-    console.warn('Groupement des onglets impossible :', error?.message);
+    console.warn('[Vibe] Groupement des onglets impossible :', error?.message);
   }
 }
 
