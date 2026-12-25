@@ -84,6 +84,17 @@
         <p class="permission-note" id="permissionNote"></p>
       </section>
 
+      <!-- Question de l'assistant (outil ask_user) : choix à sélectionner + réponse libre -->
+      <section class="permission-card question-card" id="questionCard" hidden aria-live="assertive" aria-labelledby="questionTitle">
+        <h2 id="questionTitle">Question</h2>
+        <p id="questionText"></p>
+        <div class="question-options" id="questionOptions"></div>
+        <input type="text" id="questionOtherInput" class="question-other-input" placeholder="Précise ta réponse…" autocomplete="off" hidden>
+        <div class="permission-actions">
+          <button type="button" class="permission-once" id="questionSubmit">Répondre</button>
+        </div>
+      </section>
+
       <!-- Saisie de la clé API (affichée tant qu'aucune clé n'est enregistrée) -->
       <form class="api-key-setup" id="apiKeySetup" hidden>
         <h2>Entrez votre clé API Mistral</h2>

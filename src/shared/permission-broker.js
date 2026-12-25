@@ -5,13 +5,13 @@ export function createPermissionBroker({ timeoutMs = 60000 } = {}) {
   const pending = new Map();
 
   return {
-    request(port, request) {
+    request(port, request, timeoutOverride) {
       return new Promise((resolve) => {
         const id = String(nextId++);
         const timer = setTimeout(() => {
           pending.delete(id);
           resolve({ approved: false, reason: 'timeout' });
-        }, timeoutMs);
+        }, timeoutOverride ?? timeoutMs);
         pending.set(id, { port, resolve, timer });
         port.postMessage({ type: 'PERMISSION_REQUEST', id, request });
       });
@@ -23,11 +23,13 @@ export function createPermissionBroker({ timeoutMs = 60000 } = {}) {
       if (!entry) return false;
       clearTimeout(entry.timer);
       pending.delete(id);
-      entry.resolve({
+      const result = {
         approved: message.approved === true,
         scope: message.scope === 'always' ? 'always' : 'once',
         reason: message.reason || '',
-      });
+      };
+      if (message.answer !== undefined) result.answer = String(message.answer);
+      entry.resolve(result);
       return true;
     },
 

@@ -132,8 +132,55 @@ describe('SW - contexte de page automatique vers le moteur local', () => {
     const prompt = nativePort.sent.find((m) => m.type === 'prompt');
     assert.ok(prompt, 'prompt natif envoyé');
     assert.match(prompt.text, /Mode Question/);
-    assert.match(prompt.text, /aucun outil/i);
+    assert.match(prompt.text, /ask_user/);
+    assert.doesNotMatch(prompt.text, /aucun outil/i);
 
     nativePort.emit({ type: 'done' });
+  });
+});
+
+describe('SW - ask_user vers le moteur local', () => {
+  it('la question arrive sur le panneau et la réponse revient comme résultat d’outil', async () => {
+    current.stores.local.engine = 'local';
+
+    await current.port.emit({
+      type: 'MESSAGE',
+      conversationId: 'CtxAsk',
+      content: 'Achète l’écharpe',
+      history: [],
+      documents: [],
+      mode: 'question',
+    });
+
+    const prompt = nativePort.sent.find((m) => m.type === 'prompt');
+    assert.ok(prompt, 'prompt natif envoyé');
+
+    // Le modèle local appelle l'outil ask_user
+    nativePort.emit({
+      type: 'browser_tool',
+      id: 'tool-1',
+      name: 'ask_user',
+      args: { question: 'Quelle couleur ?', options: ['Rouge', 'Bleu'] },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // La carte question est affichée sur le panneau
+    const request = current.port.messages.find((m) => m.type === 'PERMISSION_REQUEST');
+    assert.ok(request, 'PERMISSION_REQUEST envoyée au panneau');
+    assert.strictEqual(request.request.kind, 'question');
+    assert.strictEqual(request.request.question, 'Quelle couleur ?');
+    assert.deepStrictEqual(request.request.options, ['Rouge', 'Bleu']);
+
+    // L'utilisateur répond « Bleu »
+    await current.port.emit({ type: 'PERMISSION_RESPONSE', id: request.id, approved: true, answer: 'Bleu' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Le résultat de l'outil retourne au moteur local avec la réponse
+    const result = nativePort.sent.find((m) => m.type === 'browser_tool_result' && m.id === 'tool-1');
+    assert.ok(result, 'browser_tool_result renvoyé au moteur local');
+    assert.match(result.text, /Bleu/);
+    assert.match(result.text, /Quelle couleur/);
+
+    nativePort.emit({ type: 'done' }); // termine le tour pour le test suivant
   });
 });

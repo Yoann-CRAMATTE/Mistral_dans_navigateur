@@ -21,7 +21,8 @@ const TOOLS = [
   { name: 'type_text', description: "Saisit du texte dans l'élément qui a le focus. Cliquez d'abord dans le champ.", inputSchema: { type: 'object', properties: { text: str('Texte à saisir') }, required: ['text'] } },
   { name: 'press_key', description: 'Appuie sur une touche : Enter, Tab, Escape, Backspace, ArrowDown ou ArrowUp.', inputSchema: { type: 'object', properties: { key: str('Nom de la touche') }, required: ['key'] } },
   { name: 'scroll', description: 'Fait défiler la page verticalement. dy positif = vers le bas.', inputSchema: { type: 'object', properties: { dy: num('Distance en pixels') }, required: ['dy'] } },
-  { name: 'navigate', description: "Ouvre une adresse web http ou https dans l'onglet courant.", inputSchema: { type: 'object', properties: { url: str('Adresse complète') }, required: ['url'] } }
+  { name: 'navigate', description: "Ouvre une adresse web http ou https dans l'onglet courant.", inputSchema: { type: 'object', properties: { url: str('Adresse complète') }, required: ['url'] } },
+  { name: 'ask_user', description: "Pose une question à l'utilisateur avec des choix courts et une réponse libre (« Autre… »). Utilise-le quand un choix dépend de ses préférences, ou en mode Question avant toute interaction avec la page. Sa réponse te revient comme résultat : agis ensuite selon elle, ne la devine jamais.", inputSchema: { type: 'object', properties: { question: str('Question claire à poser'), options: { type: 'array', items: { type: 'string' }, description: 'Choix courts proposés (6 max)' } }, required: ['question'] } }
 ];
 
 // ---------- Vers l'hôte natif ----------
@@ -38,7 +39,7 @@ readline.createInterface({ input: link }).on('line', (line) => {
   if (done) { pending.delete(r.reqId); done(r); }
 });
 
-function callHost(name, args) {
+function callHost(name, args, timeoutMs = CALL_TIMEOUT_MS) {
   return new Promise((resolve) => {
     if (link.destroyed || !link.writable) {
       resolve({ error: 'Hôte natif non connecté.' });
@@ -48,7 +49,7 @@ function callHost(name, args) {
     const timer = setTimeout(() => {
       pending.delete(reqId);
       resolve({ error: 'Délai dépassé pour cette action navigateur.' });
-    }, CALL_TIMEOUT_MS);
+    }, timeoutMs);
     pending.set(reqId, (r) => { clearTimeout(timer); resolve(r); });
     link.write(JSON.stringify({ reqId, name, args }) + '\n');
   });
@@ -66,7 +67,9 @@ async function handleCall(id, params) {
     write({ jsonrpc: '2.0', id, error: { code: -32602, message: `Outil inconnu : ${params?.name}` } });
     return;
   }
-  const r = await callHost(params.name, params.arguments ?? {});
+  // Une question utilisateur (carte à choix) attend plus longtemps qu'une action.
+  const timeoutMs = params?.name === 'ask_user' ? 300000 : CALL_TIMEOUT_MS;
+  const r = await callHost(params.name, params.arguments ?? {}, timeoutMs);
   const content = [{ type: 'text', text: r.error ? `Erreur : ${r.error}` : (r.text || 'Fait.') }];
   if (!r.error && r.image) content.push({ type: 'image', data: r.image, mimeType: r.mime || 'image/png' });
   write({ jsonrpc: '2.0', id, result: { content, isError: Boolean(r.error) } });

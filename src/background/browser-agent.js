@@ -22,7 +22,7 @@ const PAGE_TEXT_LIMIT = 6000;
 // Paramètre optionnel commun : onglet cible (F10 multi-onglets, 5 max par tâche)
 const TAB_PARAM = { tabId: { type: 'number', description: 'ID de l\'onglet cible (voir list_tabs). Défaut : onglet actif.' } };
 
-const TOOLS = [
+export const TOOLS = [
   fn('open_tab', 'Ouvre une adresse http ou https dans un nouvel onglet, sans lire ni modifier l’onglet actif.', { url: { type: 'string' } }, ['url']),
   fn('search_web', 'Ouvre une recherche web dans un nouvel onglet (Bing par défaut, Google ou DuckDuckGo).', { query: { type: 'string' }, engine: { type: 'string', enum: ['bing', 'google', 'duckduckgo'] } }, ['query']),
   fn('research_sources', 'Ouvre séquentiellement jusqu’à 5 sources, traite les cookies et lit leur texte pour une comparaison. Chaque searchUrl doit contenir {{query}}.', {
@@ -47,6 +47,10 @@ const TOOLS = [
   fn('press_key', 'Appuie sur une touche : Enter, Tab, Escape, Backspace, ArrowDown ou ArrowUp.', { key: { type: 'string' }, ...TAB_PARAM }, ['key']),
   fn('scroll', 'Fait défiler la page verticalement. dy positif = vers le bas.', { dy: { type: 'number' }, ...TAB_PARAM }, ['dy']),
   fn('navigate', 'Ouvre une adresse web http ou https dans l\'onglet cible. Ne pas utiliser quand l\'utilisateur demande un nouvel onglet.', { url: { type: 'string' }, ...TAB_PARAM }, ['url']),
+  fn('ask_user', 'Pose une question à l’utilisateur avec des choix courts et une réponse libre (« Autre… »). Utilise-le quand un choix dépend de ses préférences (couleur, modèle, taille) ou, en mode Question, avant toute interaction avec la page. Sa réponse te revient comme résultat : agis ensuite selon elle, ne la devine jamais.', {
+    question: { type: 'string', description: 'Question claire à poser à l’utilisateur.' },
+    options: { type: 'array', items: { type: 'string' }, maxItems: 6, description: 'Choix courts proposés (6 max). L’utilisateur peut toujours répondre librement via « Autre… ».' },
+  }, ['question']),
 ];
 
 function fn(name, description, properties, required = []) {
@@ -68,13 +72,15 @@ export const SYSTEM_PROMPT = [
   "N'invente jamais de prix, de caractéristiques ou de données : seuls les contenus réellement lus comptent. Si une source n'a pas pu être lue, dis-le explicitement dans ta réponse.",
   "Avant ta réponse finale, vérifie que la demande est réellement satisfaite et signale ce qui n'a pas pu être vérifié. Si l'utilisateur demande de vérifier quelque chose dans la page ou le site en cours, lis d'abord la page active avec get_page_text avant d'ouvrir d'autres sites.",
   "Si la demande implique de consulter ou comparer plusieurs sources (sites, marques, produits, prix), ouvre toi-même les onglets nécessaires avec research_sources ou open_tab, sans demander de confirmation : ouvrir des onglets pour lire est une action passive, pas engageante. Les onglets ainsi ouverts sont regroupés automatiquement dans un groupe nommé.",
+  "Quand un choix dépend des préférences de l'utilisateur (couleur, modèle, taille, option), pose-la avec l'outil ask_user (question + options courtes, réponse libre possible) au lieu de deviner, puis agis selon sa réponse.",
   "Réponds en français, de façon concise, et dis clairement ce que tu as fait."
 ].join('\n');
 
-// Mode « Question » : aucune action sur le navigateur (aucun outil n'est fourni
-// à l'API), mais le contexte de la page active est joint automatiquement à
-// chaque message — le modèle peut l'utiliser, et l'ignorer si non pertinent.
-export const QUESTION_PROMPT = "Tu es Vibe, un assistant. Réponds en français, de façon concise. Tu ne peux pas agir sur le navigateur (aucune ouverture d'onglet, aucun clic, aucune navigation) : réponds à partir de la conversation, des documents joints et du contexte de la page active fourni dans le message. Utilise ce contexte de page quand la question porte sur la page, et ignore-le quand la question porte sur l'application ou la conversation.";
+// Mode « Question » : lecture de la page libre (contexte joint automatiquement
+// à chaque message + outils de lecture), mais toute interaction avec la page
+// (clic, saisie, navigation, ouverture d'onglet) exige d'abord une question à
+// l'utilisateur via ask_user ; le modèle agit ensuite selon sa réponse.
+export const QUESTION_PROMPT = "Tu es Vibe, un assistant. Réponds en français, de façon concise. Tu peux lire la page active : le contexte de la page est joint automatiquement à chaque message et tes outils de lecture sont disponibles. Utilise ce contexte quand la question porte sur la page, et ignore-le quand elle porte sur l'application ou la conversation. En revanche, avant toute interaction avec la page (clic, saisie, navigation, ouverture d'onglet), tu DOIS d'abord poser ta question à l'utilisateur avec l'outil ask_user (question + options courtes) et attendre sa réponse ; agis ensuite uniquement selon sa réponse, sans jamais la deviner. Si aucune action n'est nécessaire, réponds directement sans outil.";
 
 const KEYS = {
   Enter: { keyCode: 13, code: 'Enter', text: '\r' },
@@ -457,6 +463,24 @@ function requiresNewTabPerSite(task) {
 }
 
 // Exécute un outil. Renvoie le texte du résultat et, pour une capture, l'image à montrer au modèle.
+/** Pose une question à l'utilisateur via la carte du panneau et attend sa réponse. */
+async function askUser(args, ctx) {
+  const question = String(args.question ?? '').trim();
+  const options = (Array.isArray(args.options) ? args.options : [])
+    .map((option) => String(option).trim())
+    .filter(Boolean)
+    .slice(0, 6);
+  if (!question) return { text: 'Question vide : précise le paramètre question.' };
+  if (typeof ctx.requestPermission !== 'function') {
+    return { text: `Impossible d'afficher la carte de question ici. Pose ta question directement dans ta réponse : ${question}` };
+  }
+  const response = await ctx.requestPermission({ kind: 'question', question, options, summary: question });
+  if (response?.answer) {
+    return { text: `Réponse de l'utilisateur à « ${question} » : ${response.answer}` };
+  }
+  return { text: `L'utilisateur n'a pas répondu à « ${question} » (${response?.reason || 'sans réponse'}). Ne suppose pas sa réponse : redemande-lui dans ta réponse ou abandonne l'action.` };
+}
+
 export async function runTool(name, args, ctx) {
   ctx.lastActionRisk = 'low';
   if (name === 'research_sources') return runResearchSources(args, ctx);
@@ -470,6 +494,8 @@ export async function runTool(name, args, ctx) {
       return { text: error.message };
     }
   }
+
+  if (name === 'ask_user') return askUser(args, ctx);
 
   // F10 : liste des onglets ouverts (ne cible aucun onglet)
   if (name === 'list_tabs') {
@@ -689,10 +715,10 @@ export function parsePlan(text) {
  * @param {object} o { task, history, apiKey, model, emit(text), shouldStop(), signal, onPlan(items), onPlanStep(index) }
  * @returns {Promise<string>} la réponse finale (déjà envoyée par emit)
  */
-export async function runBrowserTask({ task, history = [], apiKey, model, allowTools = true, emit, shouldStop, signal, onRecord = null, requestPermission = null, onPlan = null, onPlanStep = null }) {
+export async function runBrowserTask({ task, history = [], apiKey, model, allowTools = true, mode = null, emit, shouldStop, signal, onRecord = null, requestPermission = null, onPlan = null, onPlanStep = null }) {
   const stopRequested = () => shouldStop() || signal?.aborted === true;
   const messages = [
-    { role: 'system', content: allowTools ? SYSTEM_PROMPT : QUESTION_PROMPT },
+    { role: 'system', content: mode === 'question' || !allowTools ? QUESTION_PROMPT : SYSTEM_PROMPT },
     ...history.slice(-10).filter(m => typeof m.content === 'string'),
     { role: 'user', content: task }
   ];
@@ -807,6 +833,7 @@ function describe(name, args) {
     case 'scroll': return `Défilement ${args.dy}`;
     case 'navigate': return `Ouverture ${args.url}`;
     case 'click_element': return `Clic sur « ${String(args.query ?? '').slice(0, 40)} »`;
+    case 'ask_user': return `Question à l'utilisateur : « ${String(args.question ?? '').slice(0, 60)} »`;
     default: return name;
   }
 }

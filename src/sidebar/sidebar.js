@@ -29,6 +29,7 @@ let currentConversationId = null;
 // Documents de contexte joints aux messages : { name, text }
 let contextDocs = [];
 let currentPermissionId = null;
+let questionChoice = null;
 let autoScroll = true;
 const MAX_DOC_CHARS = 20000;
 
@@ -230,6 +231,11 @@ const elements = {
   permissionOnce: document.getElementById('permissionOnce'),
   permissionAlways: document.getElementById('permissionAlways'),
   permissionNote: document.getElementById('permissionNote'),
+  questionCard: document.getElementById('questionCard'),
+  questionText: document.getElementById('questionText'),
+  questionOptions: document.getElementById('questionOptions'),
+  questionOtherInput: document.getElementById('questionOtherInput'),
+  questionSubmit: document.getElementById('questionSubmit'),
 };
 
 function formatResponseDuration(milliseconds) {
@@ -943,6 +949,7 @@ function connectToChatPort() {
     chatPort = null;
     currentPermissionId = null;
     elements.permissionCard.hidden = true;
+    hideQuestionCard();
     isWaitingForResponse = false;
     enableInput(true);
     updateLoadingIndicator(false);
@@ -1036,6 +1043,10 @@ function handleChatMessage(message) {
 // ============================================
 
 function showPermissionRequest(id, request) {
+  if (request.kind === 'question') {
+    showQuestionCard(id, request);
+    return;
+  }
   if (currentPermissionId !== null) respondToPermission(false);
   currentPermissionId = id;
   const isSite = request.kind === 'site';
@@ -1069,6 +1080,64 @@ function showPermissionRequest(id, request) {
 function hidePermissionCard() {
   currentPermissionId = null;
   elements.permissionCard.hidden = true;
+  hideQuestionCard();
+}
+
+function showQuestionCard(id, request) {
+  if (currentPermissionId !== null) respondToPermission(false);
+  currentPermissionId = id;
+  questionChoice = null;
+  elements.permissionCard.hidden = true;
+  elements.questionText.textContent = request.question || 'Question';
+  elements.questionOptions.innerHTML = '';
+  const options = (Array.isArray(request.options) ? request.options : [])
+    .map((option) => String(option).trim())
+    .filter(Boolean)
+    .slice(0, 6);
+  for (const option of options) addQuestionOption(option, option);
+  addQuestionOption('__other__', 'Autre…');
+  elements.questionOtherInput.value = '';
+  elements.questionOtherInput.hidden = true;
+  elements.questionCard.hidden = false;
+}
+
+function addQuestionOption(value, label) {
+  const row = document.createElement('label');
+  row.className = 'question-option';
+  const input = document.createElement('input');
+  input.type = 'radio';
+  input.name = 'questionOption';
+  input.value = value;
+  input.addEventListener('change', () => {
+    questionChoice = value;
+    elements.questionOtherInput.hidden = value !== '__other__';
+    if (value === '__other__') elements.questionOtherInput.focus();
+  });
+  const span = document.createElement('span');
+  span.textContent = label;
+  row.appendChild(input);
+  row.appendChild(span);
+  elements.questionOptions.appendChild(row);
+}
+
+function respondToQuestion() {
+  if (currentPermissionId === null || !chatPort || !questionChoice) return;
+  const answer = questionChoice === '__other__'
+    ? elements.questionOtherInput.value.trim() || 'Autre (sans précision)'
+    : questionChoice;
+  chatPort.postMessage({
+    type: 'PERMISSION_RESPONSE',
+    id: currentPermissionId,
+    approved: true,
+    answer,
+  });
+  hidePermissionCard();
+}
+
+function hideQuestionCard() {
+  questionChoice = null;
+  elements.questionCard.hidden = true;
+  elements.questionOptions.innerHTML = '';
 }
 
 function respondToPermission(approved, scope = 'once') {
@@ -1826,6 +1895,13 @@ function setupEventListeners() {
   elements.permissionDeny.addEventListener('click', () => respondToPermission(false));
   elements.permissionOnce.addEventListener('click', () => respondToPermission(true, 'once'));
   elements.permissionAlways.addEventListener('click', () => respondToPermission(true, 'always'));
+  elements.questionSubmit.addEventListener('click', respondToQuestion);
+  elements.questionOtherInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      respondToQuestion();
+    }
+  });
 
   // Envoyer avec le bouton
   elements.sendBtn.addEventListener('click', sendMessage);

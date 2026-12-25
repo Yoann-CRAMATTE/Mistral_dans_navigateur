@@ -107,7 +107,9 @@ const permissionBroker = createPermissionBroker({ timeoutMs: 60000 });
 
 function requestUserPermission(request) {
   if (!chatPort) return Promise.resolve({ approved: false, reason: 'disconnect' });
-  return permissionBroker.request(chatPort, request);
+  // Une question utilisateur (carte à choix) attend plus longtemps qu'une permission.
+  const timeoutMs = request?.kind === 'question' ? 300000 : undefined;
+  return permissionBroker.request(chatPort, request, timeoutMs);
 }
 
 /**
@@ -1535,7 +1537,8 @@ chrome.runtime.onConnect.addListener((port) => {
               history: message.history ?? [],
               apiKey,
               model: message.model || AGENT_MODEL,
-              allowTools: message.mode !== 'question',
+              allowTools: true,
+              mode: message.mode ?? null,
               emit: (text) => postAgentMessage(port, generation, { type: 'CHUNK', chunk: text + '\n' }),
               shouldStop: () => agentStop,
               signal: abort.signal,

@@ -104,7 +104,7 @@ function ensurePort() {
 export function buildLocalPrompt(text, { history = [], documents = [], pageContext = null, mode = null } = {}) {
   const sections = [];
   if (mode === 'question') {
-    sections.push('[Mode Question : aucun outil navigateur autorisé — n\'ouvre aucun onglet, ne clique pas, ne navigue pas. Réponds uniquement à partir de la conversation, des documents joints et du contexte de page fourni.]');
+    sections.push('[Mode Question : tu peux lire la page active (contexte fourni, outils de lecture disponibles). Avant toute interaction avec la page (clic, saisie, navigation, ouverture d\'onglet), tu DOIS d\'abord poser ta question via l\'outil ask_user et attendre la réponse de l\'utilisateur ; agis ensuite uniquement selon sa réponse. Si aucune action n\'est nécessaire, réponds directement.]');
   }
   const pageBlock = formatPageContext(pageContext);
   if (pageBlock) {

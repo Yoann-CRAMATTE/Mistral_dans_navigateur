@@ -255,11 +255,12 @@ describe('Moteur local - contexte de page automatique', () => {
 });
 
 describe('Moteur local - mode Question', () => {
-  it('buildLocalPrompt interdit les outils en mode Question', async () => {
+  it('buildLocalPrompt exige ask_user avant d’agir en mode Question', async () => {
     const { engine } = await loadEngine();
     const prompt = engine.buildLocalPrompt('Va sur amazon et achète', { mode: 'question' });
     assert.match(prompt, /Mode Question/);
-    assert.match(prompt, /aucun outil/i);
+    assert.match(prompt, /ask_user/);
+    assert.doesNotMatch(prompt, /aucun outil/i);
     assert.match(prompt, /Va sur amazon et achète/);
   });
 
@@ -276,6 +277,7 @@ describe('Moteur local - mode Question', () => {
     const prompt = ports[0].sent.find((m) => m.type === 'prompt');
     assert.ok(prompt, 'prompt natif envoyé');
     assert.match(prompt.text, /Mode Question/);
+    assert.match(prompt.text, /ask_user/);
     assert.match(prompt.text, /Ouvre un onglet/);
   });
 });

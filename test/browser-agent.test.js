@@ -826,11 +826,99 @@ describe('Agent navigateur - boucle de contrôle', () => {
 });
 
 describe('Agent navigateur - mode Question', () => {
-  it('le prompt Question autorise l’usage du contexte de page joint automatiquement', () => {
+  it('le prompt Question autorise la lecture et exige ask_user avant d’agir', () => {
     assert.ok(QUESTION_PROMPT, 'QUESTION_PROMPT exporté');
-    assert.doesNotMatch(QUESTION_PROMPT, /ni la lire/, 'ne doit plus interdire la lecture du contexte joint');
     assert.match(QUESTION_PROMPT, /page active|contexte de (la )?page/i, 'mentionne le contexte de page fourni');
-    assert.match(QUESTION_PROMPT, /ne peux pas agir/i, 'interdiction d’agir conservée (aucun outil)');
     assert.match(QUESTION_PROMPT, /ignore/i, 'invité à ignorer le contexte si non pertinent');
+    assert.match(QUESTION_PROMPT, /ask_user/, 'exige l’outil ask_user avant toute interaction');
+    assert.match(QUESTION_PROMPT, /avant/i, 'conditionne l’action à la réponse de l’utilisateur');
+    assert.doesNotMatch(QUESTION_PROMPT, /ne peux pas agir/i, 'n’interdit plus toute action');
+  });
+
+  it('fournit les outils à l’API en mode Question (lecture + ask_user)', async () => {
+    installBrowserMock([{ id: 1, url: 'https://example.com/', active: true }]);
+    const originalFetch = globalThis.fetch;
+    const bodies = [];
+    globalThis.fetch = async (url, options) => {
+      bodies.push(JSON.parse(options.body));
+      return { ok: true, json: async () => ({ choices: [{ message: { content: 'Réponse sans outil' } }] }) };
+    };
+    try {
+      const final = await runBrowserTask({
+        task: 'Que voit-on sur cette page ?',
+        apiKey: 'test',
+        model: 'test',
+        mode: 'question',
+        emit() {},
+        shouldStop: () => false,
+      });
+      assert.strictEqual(final, 'Réponse sans outil');
+      assert.strictEqual(bodies.length, 1);
+      assert.ok(Array.isArray(bodies[0].tools), 'outils fournis en mode Question');
+      assert.ok(bodies[0].tools.some((t) => t.function?.name === 'ask_user'), 'ask_user fourni');
+      assert.match(bodies[0].messages[0].content, /ask_user/, 'prompt Question utilisé');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe('Agent navigateur - ask_user', () => {
+  it('pose la question via requestPermission et retourne la réponse', async () => {
+    const requests = [];
+    const ctx = createToolContext({
+      requestPermission: async (request) => {
+        requests.push(request);
+        return { approved: true, answer: 'Bleu' };
+      },
+    });
+    const result = await runTool('ask_user', { question: 'Quelle couleur ?', options: ['Rouge', 'Bleu'] }, ctx);
+    assert.strictEqual(requests.length, 1);
+    assert.strictEqual(requests[0].kind, 'question');
+    assert.strictEqual(requests[0].question, 'Quelle couleur ?');
+    assert.deepStrictEqual(requests[0].options, ['Rouge', 'Bleu']);
+    assert.match(result.text, /Bleu/);
+    assert.match(result.text, /Quelle couleur/);
+  });
+
+  it('ignore les options vides et borne la liste à 6 choix', async () => {
+    const requests = [];
+    const ctx = createToolContext({
+      requestPermission: async (request) => { requests.push(request); return { approved: true, answer: 'x' }; },
+    });
+    await runTool('ask_user', { question: 'Q ?', options: ['a', '', '  ', 'b', 'c', 'd', 'e', 'f', 'g'] }, ctx);
+    assert.deepStrictEqual(requests[0].options, ['a', 'b', 'c', 'd', 'e', 'f']);
+  });
+
+  it('refuse une question vide sans appeler requestPermission', async () => {
+    let called = 0;
+    const ctx = createToolContext({ requestPermission: async () => { called += 1; return { approved: true }; } });
+    const result = await runTool('ask_user', { question: '   ' }, ctx);
+    assert.strictEqual(called, 0);
+    assert.match(result.text, /question/i);
+  });
+
+  it('sans gestionnaire de permission, rapporte la question dans le texte', async () => {
+    const ctx = createToolContext();
+    const result = await runTool('ask_user', { question: 'Quelle couleur ?' }, ctx);
+    assert.match(result.text, /Quelle couleur/);
+  });
+
+  it('sans réponse de l’utilisateur, ne suppose pas et le signale', async () => {
+    const ctx = createToolContext({ requestPermission: async () => ({ approved: false, reason: 'timeout' }) });
+    const result = await runTool('ask_user', { question: 'Quelle couleur ?' }, ctx);
+    assert.match(result.text, /n'a pas répondu/i);
+  });
+
+  it('déclare l’outil ask_user dans les outils API', async () => {
+    const { TOOLS } = await import('../src/background/browser-agent.js');
+    const tool = TOOLS.find((t) => t.function?.name === 'ask_user');
+    assert.ok(tool, 'ask_user déclaré');
+    assert.deepStrictEqual(tool.function.parameters.required, ['question']);
+    assert.ok(tool.function.parameters.properties.options, 'options déclarées');
+  });
+
+  it('le prompt système invite à demander les choix utilisateur via ask_user', () => {
+    assert.match(SYSTEM_PROMPT, /ask_user/);
   });
 });

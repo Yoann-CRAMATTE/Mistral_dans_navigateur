@@ -1,6 +1,6 @@
 # Vibe Browser - Extension Chrome/Edge avec assistant Mistral
 
-> **Statut** : V2.0 avec additifs « navigation et permissions », « cookies, pop-ups et recherches multi-sources » et « indicateurs visuels » implémentés — 387 tests automatisés verts ; recette manuelle Chrome/Edge à effectuer
+> **Statut** : V2.0 avec additifs « navigation et permissions », « cookies, pop-ups et recherches multi-sources » et « indicateurs visuels » implémentés, ainsi que l'additif « questions utilisateur (ask_user) » — 406 tests automatisés verts ; recette manuelle Chrome/Edge à effectuer
 
 **Vibe Browser** est une extension de navigateur (Manifest V3) inspirée des fonctionnalités publiques de *Claude for Chrome*, connectée à l'**API Mistral**. Elle permet de discuter avec un modèle Mistral en streaming, de lire la page active, de faire agir l'assistant sur la page sous contrôle utilisateur, de mémoriser un profil chiffré pour pré-remplir des formulaires, et de générer des documents à partir de modèles personnels.
 
@@ -122,6 +122,12 @@ Pour reconstruire le ZIP soi-même : `npm run package` (génère `dist/vibe-brow
    - Ajout au panier : autorisé sur demande, sans confirmation finale supplémentaire.
    - Commande, paiement, envoi ou suppression : **une confirmation séparée est demandée au moment de l'action**, même si tu l'avais déjà mentionnée.
    - Site sensible : une carte permet d'autoriser une fois, toujours, ou de refuser.
+
+5. **Questions de l'assistant (ask_user)** :
+   - Quand un choix dépend de tes préférences (couleur, modèle, taille…), l'assistant affiche une **carte question** dans le panneau : choix à sélectionner, option « Autre… » avec champ libre, bouton « Répondre ».
+   - Ta réponse lui revient comme résultat d'outil : il agit ensuite selon elle, sans jamais la deviner.
+   - En mode **Question**, la lecture de la page est libre, mais toute interaction (clic, saisie, navigation, ouverture d'onglet) exige d'abord une question via cette carte ; il agit ensuite selon ta réponse. Limite assumée : ce verrou est inscrit dans le prompt, pas bloqué techniquement.
+   - La carte attend ta réponse 5 minutes (contre 60 s pour une permission) ; sans réponse, l'assistant le signale et ne suppose rien.
 
 À la réouverture d'une conversation, le fil revient automatiquement tout en bas, sur le dernier message. Si vous remontez pendant la lecture, un petit bouton rond avec une flèche vers le bas apparaît dans la discussion ; un clic ramène tout le fil en bas. Tant que vous lisez plus haut, les nouveaux messages ne forcent pas le scroll automatique.
 
