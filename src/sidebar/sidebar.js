@@ -405,12 +405,21 @@ function hidePixelCat() {
 // Initialisation
 // ============================================
 
+// Le volet latéral reste ouvert quand on change d'onglet : l'onglet actif
+// doit être relu (le panneau n'est pas dans l'onglet, il le suit).
+async function refreshCurrentTabId() {
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tabs[0]) currentTabId = tabs[0].id;
+  } catch { /* fenêtre indisponible */ }
+  return currentTabId;
+}
+
 async function init() {
   // Récupérer l'onglet actif
-  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (tabs[0]) {
-    currentTabId = tabs[0].id;
-  }
+  await refreshCurrentTabId();
+  chrome.tabs.onActivated?.addListener(({ tabId }) => { currentTabId = tabId; });
+  chrome.windows?.onFocusChanged?.addListener(() => { refreshCurrentTabId(); });
   
   // Vérifier la connexion
   updateConnectionStatus();
@@ -1328,6 +1337,12 @@ function setupEventListeners() {
 // ============================================
 
 document.addEventListener('DOMContentLoaded', init);
+
+// Le popup envoie USE_PAGE_CONTEXT quand on clique « Utiliser cette page » ;
+// sans écouteur dans le panneau, ce message était ignoré.
+chrome.runtime.onMessage.addListener((request) => {
+  if (request?.type === 'USE_PAGE_CONTEXT') usePageContext();
+});
 
 // Gérer le focus sur l'input
 window.addEventListener('load', () => {

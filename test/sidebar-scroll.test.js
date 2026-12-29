@@ -73,8 +73,9 @@ function loadSidebar() {
       local: { get: async () => ({}), set: async () => {} },
       onChanged: { addListener() {} },
     },
-    runtime: { sendMessage: async () => ({}), connect: () => port },
-    tabs: { query: async () => [] },
+    runtime: { sendMessage: async () => ({}), connect: () => port, onMessage: { addListener() {} } },
+    tabs: { query: async () => [], onActivated: { addListener() {} } },
+    windows: { onFocusChanged: { addListener() {} } },
   };
   const context = vm.createContext({
     console,
