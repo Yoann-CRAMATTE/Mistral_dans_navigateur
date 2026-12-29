@@ -115,6 +115,29 @@ describe('Agent navigateur - autorisation par site', () => {
     const result = await runTool('get_page_text', {}, ctx);
     assert.strictEqual(result.text, 'Page ordinaire');
   });
+
+  it('joint les liens visibles avec leur href exact', async () => {
+    installBrowserMock([{ id: 1, url: 'https://www.kleinanzeigen.de/s-samsung-qn90d/k0', active: true }]);
+    const original = chrome.scripting.executeScript;
+    chrome.scripting.executeScript = async (options) => {
+      if (String(options.func).includes('document.body?.innerText')) {
+        return [{
+          result: {
+            text: 'Annonces',
+            links: [{ label: 'Samsung GQ65QN90D', href: 'https://www.kleinanzeigen.de/s-anzeige/samsung-gq65qn90d/3587950641-175-1144' }],
+          },
+        }];
+      }
+      return original(options);
+    };
+    const ctx = createToolContext({ originalTask: 'Liste les annonces de cette page' });
+
+    const result = await runTool('get_page_text', {}, ctx);
+
+    assert.match(result.text, /^Annonces/);
+    assert.match(result.text, /\[Liens visibles/);
+    assert.match(result.text, /samsung-gq65qn90d\/3587950641-175-1144/);
+  });
 });
 
 describe('Agent navigateur - panier et commande', () => {
