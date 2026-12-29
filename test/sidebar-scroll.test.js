@@ -368,7 +368,7 @@ describe('Sidebar - bouton Stop', () => {
   });
 
   it('préserve les écouteurs en ajoutant les fragments sans reconstruire la bulle', () => {
-    assert.match(sidebarSource, /textDiv\.insertAdjacentHTML\('beforeend', formatMessageContent\(content\)\)/);
+    assert.match(sidebarSource, /body\.innerHTML = formatMessageContent\(messageElement\._rawText\)/);
     assert.doesNotMatch(sidebarSource, /textDiv\.innerHTML \+=/);
   });
 

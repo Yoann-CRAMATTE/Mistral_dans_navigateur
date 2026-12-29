@@ -936,14 +936,25 @@ function appendMessage(role, content, isStreaming = false) {
   }
   
   const textDiv = messageElement.querySelector('.message-text');
-  
+
+  // Le rendu Markdown a besoin du texte complet : on garde un corps .md-body
+  // (le bouton Stop vit dans .message-text et ne doit pas être détruit) et on
+  // re-rend tout le texte accumulé.
+  let body = textDiv.querySelector('.md-body');
+  if (!body) {
+    body = document.createElement('div');
+    body.className = 'md-body';
+    textDiv.insertBefore(body, textDiv.firstChild);
+  }
+
   if (isStreaming) {
     // Le premier morceau remplace l'attente de la bulle
     clearPendingReply();
-    // Ajouter le chunk
-    textDiv.insertAdjacentHTML('beforeend', formatMessageContent(content));
+    messageElement._rawText = (messageElement._rawText || '') + content;
+    body.innerHTML = formatMessageContent(messageElement._rawText);
   } else {
-    textDiv.innerHTML = formatMessageContent(content);
+    messageElement._rawText = content;
+    body.innerHTML = formatMessageContent(content);
   }
   
   // Scroll vers le bas
@@ -955,23 +966,13 @@ function appendMessageChunk(chunk) {
 }
 
 function formatMessageContent(content) {
-  // Échapper le HTML
-  let formatted = escapeHtml(content);
-  
-  // Formater le code
-  formatted = formatted.replace(/```(\w*)\n?([\s\S]*?)```/g, (match, lang, code) => {
-    return `<pre><code class="language-${lang}">${escapeHtml(code.trim())}</code></pre>`;
-  });
-  
-  // Formater les lignes de code
-  formatted = formatted.replace(/`([^`]+)`/g, '<code>$1</code>');
-  
-  // Formater les séparateurs
-  formatted = formatted.replace(/\n\n\n/g, '<br><br>');
-  formatted = formatted.replace(/\n\n/g, '<br>');
-  formatted = formatted.replace(/\n/g, '<br>');
-  
-  return formatted;
+  // Rendu Markdown complet (titres, listes, tableaux, citations, gras/italique,
+  // liens, blocs de code) via markdown.js, chargé avant ce script.
+  if (window.VibeMarkdown && typeof window.VibeMarkdown.render === 'function') {
+    return window.VibeMarkdown.render(content);
+  }
+  // Repli si markdown.js n'est pas chargé
+  return escapeHtml(content).replace(/\n/g, '<br>');
 }
 
 function escapeHtml(text) {
