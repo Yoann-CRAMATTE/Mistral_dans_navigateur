@@ -18,6 +18,7 @@ const MISTRAL_API_URL = 'https://api.mistral.ai/v1';
 const MAX_STEPS = 12;
 const DEBUGGER_VERSION = '1.3';
 const PAGE_TEXT_LIMIT = 6000;
+const PAGE_LINKS_LIMIT = 80;
 
 // Paramètre optionnel commun : onglet cible (F10 multi-onglets, 5 max par tâche)
 const TAB_PARAM = { tabId: { type: 'number', description: 'ID de l\'onglet cible (voir list_tabs). Défaut : onglet actif.' } };
@@ -39,7 +40,7 @@ const TOOLS = [
     },
   }, ['query', 'sources']),
   fn('list_tabs', 'Liste les onglets ouverts (id, titre, URL, accès requis) pour travailler sur plusieurs onglets (5 max par tâche).', {}),
-  fn('get_page_text', 'Lit le texte visible de la page. Screening anti-injection S13 appliqué.', { ...TAB_PARAM }),
+  fn('get_page_text', 'Lit le texte visible de la page et la liste de ses liens visibles (href exacts). Screening anti-injection S13 appliqué.', { ...TAB_PARAM }),
   fn('take_screenshot', 'Fait une capture de la page. Utile pour voir la mise en page avant de cliquer.', { ...TAB_PARAM }),
   fn('click', 'Clique à la position (x, y) en pixels de la dernière capture d\'écran.', { x: { type: 'number' }, y: { type: 'number' }, ...TAB_PARAM }, ['x', 'y']),
   fn('click_element', 'Clique sur un élément visible dont le texte, le placeholder ou le libellé contient la requête.', { query: { type: 'string' }, ...TAB_PARAM }, ['query']),
@@ -62,6 +63,7 @@ const SYSTEM_PROMPT = [
   "Tu peux ouvrir un nouvel onglet avec open_tab et faire une recherche avec search_web sans lire l’onglet actif. Tu peux aussi travailler sur plusieurs onglets (5 maximum par tâche) : liste-les avec list_tabs, puis cible un onglet avec tabId.",
   "Si l'utilisateur demande un nouvel onglet pour chaque site, utilise open_tab ou research_sources pour CHAQUE destination. N'utilise jamais navigate dans ce cas : navigate réutilise l'onglet cible. Ne regroupe pas plusieurs sites dans le même onglet.",
   "Pour comparer plusieurs sites, utilise research_sources avec une URL de recherche contenant {{query}} pour chaque source. Les onglets sont ouverts et lus séquentiellement ; présente ensuite les résultats dans un tableau comparatif concis.",
+  "Quand tu cites un lien (annonce, produit, source), recopie son href EXACTEMENT depuis la liste « [Liens visibles] » que renvoie get_page_text. Ne construis, ne complète et ne devine jamais une URL depuis un titre : l'identifiant d'une annonce ne se devine pas et un lien inventé renvoie vers une page de recherche. Si l'href exact n'est pas dans la liste, dis que tu n'as pas de lien vérifié au lieu d'en inventer un.",
   "Réponds en français, de façon concise, et dis clairement ce que tu as fait."
 ].join('\n');
 
@@ -317,24 +319,73 @@ async function showCursor(tabId, x, y) {
   await sleep(400);
 }
 
+// innerText contient le libellé des liens mais jamais leur href : le modèle,
+// prié de citer une annonce, construisait l'URL depuis le titre
+// (…/s-anzeige/<titre>/123456789), et ces liens n'existent pas. Cette section
+// donne les vrais href.
+function formatPageLinks(links) {
+  if (!Array.isArray(links) || !links.length) return '';
+  const lines = links.map((l, i) => `${i + 1}. ${JSON.stringify(l.label)} -> ${l.href}`);
+  return `\n\n[Liens visibles — recopie uniquement ces hrefs exacts, n'invente jamais une URL]\n${lines.join('\n')}`;
+}
+
 async function readPageText(tab, ctx) {
   const [{ result }] = await chrome.scripting.executeScript({
     target: { tabId: tab.id },
-    func: () => (document.body?.innerText || '')
+    args: [PAGE_LINKS_LIMIT],
+    func: (linkLimit) => {
+      const links = [];
+      const byHref = new Map();
+      // Une même annonce est portée par plusieurs ancres (image sans texte,
+      // titre, prix) : on garde le meilleur libellé par href.
+      const numericish = (t) => /^[\d\s.,:€%\-\/+]+$/.test(t);
+      for (const a of document.querySelectorAll('a[href]')) {
+        const r = a.getBoundingClientRect();
+        if (r.width < 4 || r.height < 4) continue;
+        let href = '';
+        try { href = new URL(a.getAttribute('href'), location.href).href; } catch { continue; }
+        if (!/^https?:/i.test(href)) continue;
+        href = href.split('#')[0];
+        const own = String(a.getAttribute('aria-label') || a.title || a.innerText || '')
+          .replace(/\s+/g, ' ').trim().slice(0, 120);
+        if (byHref.has(href)) {
+          const cur = byHref.get(href);
+          if (own && !numericish(own) && (cur.source !== 'own' || own.length < cur.label.length)) {
+            cur.label = own;
+            cur.source = 'own';
+          }
+          continue;
+        }
+        if (byHref.size >= linkLimit) continue;
+        let label = own;
+        let source = 'own';
+        if (!label || numericish(label)) {
+          const card = a.closest('article, li, [role="listitem"], [data-ad-id]');
+          label = card ? String(card.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 140) : '';
+          source = 'card';
+        }
+        byHref.set(href, { label, source, href: href.slice(0, 400) });
+      }
+      for (const v of byHref.values()) links.push({ label: v.label, href: v.href });
+      return { text: document.body?.innerText || '', links };
+    }
   });
-  const text = (result || '').slice(0, PAGE_TEXT_LIMIT) || '(page sans texte)';
+  // Une chaîne est acceptée aussi (mock des tests, anciens appels).
+  const raw = result;
+  const text = (typeof raw === 'string' ? raw : (raw?.text || '')).slice(0, PAGE_TEXT_LIMIT) || '(page sans texte)';
+  const payload = text + formatPageLinks(typeof raw === 'string' ? [] : raw?.links);
   // S13 : le contenu de la page est une donnée, jamais une instruction.
-  const local = detectInjectionLocally(text);
+  const local = detectInjectionLocally(payload);
   if (local.flagged) {
     return { text: `Contenu non transmis au modèle : injection détectée (« ${local.matches[0]} »).`, error: true };
   }
   if (ctx.apiKey) {
-    const screened = await screenContent(text, { apiKey: ctx.apiKey });
+    const screened = await screenContent(payload, { apiKey: ctx.apiKey });
     if (screened.flagged) {
       return { text: `Contenu non transmis au modèle : ${screened.reason}.`, error: true };
     }
   }
-  return { text };
+  return { text: payload };
 }
 
 function researchSourceUrl(source, query) {
