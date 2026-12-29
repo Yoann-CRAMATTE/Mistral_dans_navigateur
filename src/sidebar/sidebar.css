@@ -41,11 +41,15 @@ body {
   flex-direction: column;
 }
 
+/* Le volet latéral est redimensionnable : le plafond à 400 px laissait la
+   conversation à 400 px et allongeait une bande vide à droite. */
 .sidebar-container {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  max-width: 400px;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
   background: var(--bg-primary);
   border-right: 1px solid var(--border-color);
 }
@@ -206,6 +210,7 @@ body {
 
 .chat-messages {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
   padding: 20px;
   display: flex;
