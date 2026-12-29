@@ -301,13 +301,35 @@ function cdp(session, tabId, method, params = {}) {
   return ensureDebugger(session, tabId).then(() => chrome.debugger.sendCommand({ tabId }, method, params));
 }
 
-async function screenshot(tab) {
-  const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+async function screenshot(tab, ctx) {
+  // captureVisibleTab exige <all_urls> ou activeTab ; activeTab ne survit pas au
+  // changement d'onglet (« Either the '<all_urls>' or 'activeTab' permission is
+  // required. »). Repli sur le débogueur déjà déclaré pour les clics.
+  let dataUrl = null;
+  let failure = null;
+  try {
+    dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+  } catch (e) {
+    failure = e;
+  }
+  if (!dataUrl && ctx?.session) {
+    try {
+      const shot = await cdp(ctx.session, tab.id, 'Page.captureScreenshot', { format: 'png' });
+      if (shot?.data) dataUrl = `data:image/png;base64,${shot.data}`;
+    } catch (e) {
+      failure = failure ? new Error(`${failure.message} / ${e.message}`) : e;
+    }
+  }
+  if (!dataUrl) throw failure || new Error('Capture impossible.');
   const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
-  const [{ result: viewport }] = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
-    func: () => ({ w: window.innerWidth, h: window.innerHeight })
-  });
+  let viewport = { w: bitmap.width, h: bitmap.height };
+  try {
+    const [{ result }] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => ({ w: window.innerWidth, h: window.innerHeight })
+    });
+    if (result) viewport = result;
+  } catch { /* dimensions de l'image utilisées si la page n'est pas scriptable */ }
   return { dataUrl, imgW: bitmap.width, imgH: bitmap.height, cssW: viewport.w, cssH: viewport.h };
 }
 
@@ -481,8 +503,13 @@ export async function runTool(name, args, ctx) {
     case 'get_page_text':
       return readPageText(tab, ctx);
     case 'take_screenshot': {
-      ctx.shot = await screenshot(tab);
-      return { text: `Capture ${ctx.shot.imgW}×${ctx.shot.imgH} px envoyée.` };
+      try {
+        ctx.shot = await screenshot(tab, ctx);
+        return { text: `Capture ${ctx.shot.imgW}×${ctx.shot.imgH} px envoyée.` };
+      } catch (e) {
+        // Une capture refusée est signalée au modèle au lieu d'abandonner le tour.
+        return { text: `Capture impossible : ${e.message}. Utilise get_page_text à la place.`, error: true };
+      }
     }
     case 'click': {
       if (!ctx.shot) return { text: 'Fais d’abord une capture pour connaître les coordonnées.' };
