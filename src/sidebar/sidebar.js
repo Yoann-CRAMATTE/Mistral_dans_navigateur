@@ -405,12 +405,21 @@ function hidePixelCat() {
 // Initialisation
 // ============================================
 
+// Le volet latéral reste ouvert quand on change d'onglet : l'onglet actif
+// doit être relu (le panneau n'est pas dans l'onglet, il le suit).
+async function refreshCurrentTabId() {
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tabs[0]) currentTabId = tabs[0].id;
+  } catch { /* fenêtre indisponible */ }
+  return currentTabId;
+}
+
 async function init() {
   // Récupérer l'onglet actif
-  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (tabs[0]) {
-    currentTabId = tabs[0].id;
-  }
+  await refreshCurrentTabId();
+  chrome.tabs.onActivated?.addListener(({ tabId }) => { currentTabId = tabId; });
+  chrome.windows?.onFocusChanged?.addListener(() => { refreshCurrentTabId(); });
   
   // Vérifier la connexion
   updateConnectionStatus();
@@ -430,13 +439,21 @@ async function init() {
 // Connexion au Service Worker
 // ============================================
 
-function connectToChatPort() {
-  chatPort = chrome.runtime.connect({ name: 'chat' });
-  
+// Le navigateur arrête le service worker MV3 après ~30 s d'inactivité, ce qui
+// coupe ce port. On le rouvre à la demande (connect relance le service worker)
+// au lieu de croire le port mort pour de bon.
+function ensureChatPort() {
+  if (chatPort) return chatPort;
+  try {
+    chatPort = chrome.runtime.connect({ name: 'chat' });
+  } catch (e) {
+    console.warn('Reconnexion du port de chat impossible:', e);
+    chatPort = null;
+    return null;
+  }
   chatPort.onMessage.addListener((message) => {
     handleChatMessage(message);
   });
-  
   chatPort.onDisconnect.addListener(() => {
     chatPort = null;
     currentPermissionId = null;
@@ -445,7 +462,22 @@ function connectToChatPort() {
     enableInput(true);
     updateLoadingIndicator(false);
   });
+  return chatPort;
 }
+
+function connectToChatPort() {
+  return ensureChatPort();
+}
+
+// Filet de sécurité : si une réponse du service worker arrive par
+// chrome.runtime.sendMessage (CHAT_CHUNK / CHAT_COMPLETE / CHAT_ERROR) et
+// non par le port, la bulle ne reste pas bloquée sur « Vibe écrit... ».
+chrome.runtime.onMessage.addListener((request) => {
+  if (!request || typeof request !== 'object') return;
+  if (request.type === 'CHAT_CHUNK') appendMessageChunk(request.chunk);
+  else if (request.type === 'CHAT_COMPLETE') handleChatMessage({ type: 'COMPLETE', response: request.response });
+  else if (request.type === 'CHAT_ERROR') handleChatMessage({ type: 'ERROR', error: request.error });
+});
 
 // ============================================
 // Gestion des messages du Service Worker
@@ -1021,16 +1053,32 @@ function scrollToBottom() {
 // Gestion du contexte de page
 // ============================================
 
+// Pendant le démarrage ou l'arrêt du service worker, l'envoi peut rejeter ou
+// ne rien renvoyer : un second essai évite le clic sans effet.
+async function requestPageContext(tabId) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = await chrome.runtime.sendMessage({ type: 'GET_PAGE_CONTEXT', tabId });
+      if (r) return r;
+    } catch (e) {
+      console.warn('GET_PAGE_CONTEXT a échoué (essai ' + (attempt + 1) + ') :', e);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  return null;
+}
+
 async function usePageContext() {
   if (!currentTabId) {
     showErrorMessage('Aucun onglet actif');
     return;
   }
   
-  const response = await chrome.runtime.sendMessage({ 
-    type: 'GET_PAGE_CONTEXT', 
-    tabId: currentTabId 
-  });
+  const response = await requestPageContext(currentTabId);
+  if (!response) {
+    showErrorMessage('Contexte de page indisponible. Réessayez.');
+    return;
+  }
   
   if (response.error) {
     showErrorMessage(response.error);
@@ -1095,27 +1143,23 @@ async function sendMessage() {
   startResponseTimer(lastMessageOf('assistant'));
   
   try {
-    // Envoyer le message via le port de chat
-    if (chatPort) {
-      chatPort.postMessage({
-        type: 'MESSAGE',
-        content: message,
-        conversationId: currentConversationId,
-        context: currentContext,
-        history: conversationHistory.slice(-10),
-        mode: elements.modeSelect.value,
-        model: elements.modelSelect.value,
-        documents: contextDocs
-      });
-    } else {
-      // Fallback: utiliser onMessage
-      chrome.runtime.sendMessage({
-        type: 'SEND_MESSAGE',
-        message: message,
-        context: currentContext,
-        tabId: currentTabId
-      });
+    // Envoyer le message via le port de chat (rouvert si le service worker
+    // avait été arrêté : le repli runtime.sendMessage ne recevait aucune
+    // réponse et laissait « Vibe écrit... » tourner sans fin).
+    const port = ensureChatPort();
+    if (!port) {
+      throw new Error('Canal de chat indisponible. Rechargez le panneau latéral.');
     }
+    port.postMessage({
+      type: 'MESSAGE',
+      content: message,
+      conversationId: currentConversationId,
+      context: currentContext,
+      history: conversationHistory.slice(-10),
+      mode: elements.modeSelect.value,
+      model: elements.modelSelect.value,
+      documents: contextDocs
+    });
     
     addToConversation('user', message);
   } catch (error) {
@@ -1328,6 +1372,12 @@ function setupEventListeners() {
 // ============================================
 
 document.addEventListener('DOMContentLoaded', init);
+
+// Le popup envoie USE_PAGE_CONTEXT quand on clique « Utiliser cette page » ;
+// sans écouteur dans le panneau, ce message était ignoré.
+chrome.runtime.onMessage.addListener((request) => {
+  if (request?.type === 'USE_PAGE_CONTEXT') usePageContext();
+});
 
 // Gérer le focus sur l'input
 window.addEventListener('load', () => {

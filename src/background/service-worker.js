@@ -1080,7 +1080,10 @@ restoreAlarms().catch(() => {});
  * Gère les messages des différentes parties de l'extension
  */
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  const tabId = sender.tab?.id;
+  // Le panneau latéral n'est pas un onglet : sender.tab est indéfini pour
+  // ses messages. Il envoie déjà l'onglet cible dans request.tabId
+  // (src/shared/messages.js) ; on le préfère à sender.tab quand il est là.
+  const tabId = Number.isInteger(request?.tabId) ? request.tabId : sender.tab?.id;
   
   (async () => {
     try {
